@@ -93,16 +93,45 @@ class ShopifyIntegrationTest(unittest.TestCase):
 
     def test_inspection_routes_authoritative_evidence_without_mutating_shopify(self):
         evidence = {"shop": CONFIG.shop, "order_id": "123", "status": "FULFILLED", "via": "admin_graphql"}
+
+        def mock_shopify(request):
+            if request.url.path == "/admin/oauth/access_token":
+                return httpx.Response(200, json={
+                    "access_token": "fixture-token", "scope": "read_orders", "expires_in": 3600,
+                })
+            self.assertEqual(request.url.path, f"/admin/api/{API_VERSION}/graphql.json")
+            payload = json.loads(request.content)
+            self.assertEqual(payload["variables"], {"id": "gid://shopify/Order/123"})
+            return httpx.Response(200, json={"data": {"order": {
+                "id": "gid://shopify/Order/123", "displayFulfillmentStatus": "FULFILLED",
+            }}})
+
+        upstream = httpx.Client(transport=httpx.MockTransport(mock_shopify))
         with (tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, ENVIRONMENT),
-              patch.object(ShopifyClient, "read_order", return_value=evidence) as read_order,
+              patch("d2c_ops.api.httpx.Client", return_value=upstream),
               TestClient(create_app(Path(directory))) as client):
-            url = "/shopify/orders/123/inspect"
-            self.assertEqual(client.post(url, headers=SIM_OPERATOR).status_code, 403)
-            self.assertEqual(client.post("/shopify/orders/invalid/inspect", headers=SHOPIFY_OPERATOR).status_code, 422)
-            response = client.post(url, headers=SHOPIFY_OPERATOR)
+            url = "/shopify/orders/inspect"
+            self.assertEqual(client.post(url, headers=SIM_OPERATOR, json={"order_id": "123"}).status_code, 403)
+            self.assertEqual(client.post(url, headers=SHOPIFY_OPERATOR, json={"order_id": "invalid"}).status_code, 422)
+            response = client.post(url, headers=SHOPIFY_OPERATOR, json={"order_id": "123"})
             self.assertEqual(response.status_code, 200, response.text)
             case = response.json()
             self.assertEqual(case["status"], "no_action")
             self.assertEqual(case["source"], evidence)
             self.assertIsNone(case["ticket"])
-            read_order.assert_called_once_with("123")
+            saved_response = client.get(f"/cases/{case['id']}", headers=SHOPIFY_OPERATOR)
+            self.assertEqual(saved_response.status_code, 200)
+            saved = saved_response.json()
+            self.assertEqual(saved["source"], evidence)
+            self.assertIn({
+                "agent": "Shopify",
+                "code": "fulfilled",
+                "summary": "Admin GraphQL reported FULFILLED for Shopify order 123.",
+            }, saved["findings"])
+            nodes = [event["node"] for event in saved["activity"]]
+            self.assertEqual(nodes.count("shopify"), 1)
+            self.assertLess(nodes.index("supervisor"), nodes.index("shopify"))
+            self.assertLess(nodes.index("shopify"), nodes.index("order_management"))
+            legacy = client.post("/shopify/orders/123/inspect", headers=SHOPIFY_OPERATOR)
+            self.assertEqual(legacy.status_code, 200)
+            self.assertEqual(legacy.json()["id"], case["id"])

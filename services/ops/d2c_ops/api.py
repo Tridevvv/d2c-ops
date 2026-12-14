@@ -60,6 +60,11 @@ class Approval(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
 
 
+class ShopifyInspection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order_id: ShopifyOrderID
+
+
 def require_local(request: Request) -> None:
     if request.client and request.client.host not in {"127.0.0.1", "::1", "testclient"}:
         raise HTTPException(403, "This simulator accepts local connections only.")
@@ -198,6 +203,12 @@ def create_app(directory: Path | None = None) -> FastAPI:
         if shopify is None:
             raise HTTPException(503, "Configure the Shopify dev-store credentials on the backend to inspect orders.")
         return request.app.state.triage.ingest_shopify(shopify.read_order(order_id))
+
+    @app.post("/shopify/orders/inspect")
+    def inspect_order_from_body(
+        body: ShopifyInspection, request: Request, actor: Annotated[Actor, Depends(operator)]
+    ):
+        return inspect_order(body.order_id, request, actor)
 
     @app.post("/shopify/fulfillment-webhook")
     async def ingest_shopify_webhook(request: Request):
