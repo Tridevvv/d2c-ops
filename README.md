@@ -70,6 +70,11 @@ Remove-Variable shopifySecret
 .\.venv\Scripts\python.exe -m uvicorn --app-dir services/ops d2c_ops.api:app --host 127.0.0.1 --port 8000
 ```
 
-Start the dashboard normally, select **Shopify dev store**, and enter the numeric ID of a recent test order. Use the ID at the end of the Shopify order's admin URL, rather than its displayed order number. A fulfilled order is marked **No action**. Other statuses go to **Manual review** because this connector supplies no fulfillment-service telemetry. Shopify cases and simulator cases have separate queues. Dev-store setup is optional for city replay.
+1. Open a recent test order in Shopify admin and note its fulfillment status and the numeric ID at the end of its admin URL.
+2. In the dashboard, select **Shopify dev store**, open **Inspect order**, and submit that numeric ID.
+3. Open the selected case. Under **Shopify evidence**, confirm that **Order fulfillment status** matches Shopify admin and the source is **Shopify Admin GraphQL**.
+4. Close the case inspector, open the **Shopify Agent** building, and select its **Shopify evidence** handoff to **Order Management**. Confirm that the handoff shows the same fulfillment status.
+
+A fulfilled order is marked **No action**. Other statuses go to **Manual review** because this connector supplies no fulfillment-service telemetry. Shopify cases and simulator cases have separate queues. When reporting a live check, record the fulfillment status and outcome and omit credentials and customer details.
 
 The loopback-only `POST /shopify/fulfillment-webhook` handler also accepts signed Shopify `fulfillments/create` and `fulfillments/update` payloads for the configured shop. It verifies the signature over the raw bytes, records only allowlisted fields on failure/error deliveries, and deduplicates repeated deliveries. The local demo does not register a public webhook subscription. [Shopify webhook verification](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)

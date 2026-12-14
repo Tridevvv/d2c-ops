@@ -320,7 +320,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
           ? <form className="drawer-form" onSubmit={(event) => {
             event.preventDefault();
             if (/^[1-9][0-9]{0,19}$/.test(shopifyOrder)) {
-              void submit(store => api(store, `/shopify/orders/${shopifyOrder}/inspect`, {}), true);
+              void submit(store => api(store, "/shopify/orders/inspect", { order_id: shopifyOrder }), true);
             }
           }}>
             <label>Numeric Shopify order ID
@@ -373,7 +373,16 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
 
         {showCase && (!selected ? <p>{selection ? "Loading case…" : "Select a case from the queue."}</p> : <div className="inspector-content">
           <div className="case-summary"><strong>{caseLabel}</strong><Badge status={selected.status} /></div>
-          {selected.source && <p>{selected.source.via === "admin_graphql" ? "Shopify Admin GraphQL" : "Signed Shopify webhook"} · {selected.source.shop}</p>}
+          {selected.source && <section>
+            <h3>Shopify evidence</h3>
+            <dl className="workload-data">
+              <dt>{selected.source.via === "admin_graphql" ? "Order fulfillment status" : "Fulfillment event status"}</dt>
+              <dd>{selected.source.status}</dd>
+              <dt>Source</dt>
+              <dd>{selected.source.via === "admin_graphql" ? "Shopify Admin GraphQL" : "Signed Shopify webhook"}</dd>
+              <dt>Store</dt><dd>{selected.source.shop}</dd>
+            </dl>
+          </section>}
           {selected.incident_ref && <section>
             <h3>Affected orders ({selected.affected_order_count})</h3>
             <ul className="affected-orders">{selected.affected_orders.map(order => <li key={order}>{order}</li>)}</ul>
