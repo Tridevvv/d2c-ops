@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light;
+  --ink: #133129;
+  --dim: #51665c;
+  --line: #dce5de;
+  --wash: #f4f7f1;
+  --green: #155a42;
+  --paper: #fff;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--wash); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+button, select, textarea { font: inherit; color: inherit; }
+button, select, textarea { border: 1px solid #bccdc1; border-radius: 8px; background: var(--paper); }
+button { cursor: pointer; padding: 9px 13px; font-weight: 650; }
+button:hover:enabled { border-color: var(--green); }
+button:disabled { opacity: .55; cursor: wait; }
+button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #2d9b75; outline-offset: 3px; }
+select, textarea { padding: 8px 10px; }
+textarea { width: 100%; resize: vertical; }
+.primary { background: var(--green); border-color: var(--green); color: white; }
+.primary:hover:enabled { background: #104532; }
+.topbar { border-bottom: 1px solid var(--line); background: var(--paper); }
+.top-inner, main { max-width: 1320px; padding-inline: clamp(16px, 4vw, 50px); margin: 0 auto; }
+.top-inner { min-height: 68px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.brand, .workspace, .environment { display: flex; align-items: center; gap: 10px; }
+.brand { font-weight: 800; }
+.brand-mark { display: grid; place-items: center; height: 32px; width: 32px; border-radius: 8px; background: var(--green); color: white; }
+.environment { font-size: .85rem; color: var(--dim); }
+.environment span { background: #429472; border-radius: 50%; width: 8px; height: 8px; }
+.workspace label { font-weight: 600; }
+main { padding-top: 56px; padding-bottom: 48px; }
+.heading { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 20px; margin-bottom: 28px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.04; letter-spacing: -.045em; margin-bottom: 12px; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
+.heading p, .empty, .panel-heading > span:not(.badge), .timeline p, .review p { color: var(--dim); }
+.simulation { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.simulation-field, .review label { display: grid; gap: 4px; font-weight: 600; }
+.panels { display: grid; grid-template-columns: minmax(270px, 1fr) minmax(0, 1.5fr); gap: 18px; align-items: start; }
+.panel { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; min-height: 180px; }
+.panel-heading { padding: 17px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.empty { padding: 20px; }
+.queue ul { list-style: none; padding: 8px; margin: 0; }
+.case-button { border-color: transparent; width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.case-button[aria-pressed="true"] { background: #eaf3ed; border-color: #b4cfbf; }
+.case-button small { display: block; color: var(--dim); font-weight: 400; }
+.badge { border-radius: 20px; padding: 4px 9px; white-space: nowrap; font-size: .78rem; font-weight: 700; background: #edf1ee; color: #42544a; }
+.badge.awaiting_approval, .badge.manual_review { color: #694407; background: #fff0ca; }
+.badge.ticket_created { color: #0c583b; background: #dff3e6; }
+.badge.rejected { color: #80352e; background: #f9e6e2; }
+.detail-body { padding: 20px; }
+.timeline { margin: 12px 0 18px; padding: 0; list-style: none; border-left: 2px solid #d0e5d7; }
+.timeline li { position: relative; padding: 2px 0 14px 16px; }
+.timeline li:last-child { padding-bottom: 0; }
+.timeline li::before { content: ""; position: absolute; top: 10px; left: -5px; height: 8px; width: 8px; border-radius: 50%; background: #3e8c6c; }
+.timeline p, .review p { margin-top: 3px; }
+.review { padding: 16px; border-radius: 10px; background: var(--wash); }
+.review label { margin-top: 10px; }
+.review-actions { margin-top: 10px; display: flex; justify-content: flex-end; gap: 8px; }
+.ticket { overflow-wrap: anywhere; font-family: monospace; }
+.error { background: #fae8e3; color: #782f28; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+.error button { margin-left: 8px; }
+
+@media (max-width: 720px) {
+  .panels { grid-template-columns: 1fr; }
+  main { padding-top: 32px; }
+  .top-inner { flex-wrap: wrap; padding-block: 12px; }
+  .workspace { flex-wrap: wrap; }
+}
