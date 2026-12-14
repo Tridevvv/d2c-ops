@@ -1,0 +1,7 @@
+.venv/
+.next/
+node_modules/
+.runtime/
+__pycache__/
+*.pyc
+*.tsbuildinfo
