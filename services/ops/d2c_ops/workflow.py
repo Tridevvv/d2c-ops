@@ -23,10 +23,19 @@ class Proposal(TypedDict):
     incident_ref: NotRequired[str]
 
 
+class ShopifyEvidence(TypedDict):
+    shop: str
+    order_id: str
+    via: Literal["admin_graphql", "signed_webhook"]
+    status: str
+    fulfillment_id: NotRequired[str]
+
+
 class FulfillmentState(TypedDict, total=False):
     order_ref: str
     scenario: Scenario
     incident_ref: str | None
+    source: ShopifyEvidence | None
     supervisor: Finding
     shopify: Finding
     backend: Finding
@@ -36,6 +45,12 @@ class FulfillmentState(TypedDict, total=False):
 
 
 def supervisor(state: FulfillmentState) -> dict:
+    source = state.get("source")
+    if source:
+        return {"supervisor": {
+            "agent": "Supervisor", "code": "triage",
+            "summary": f"Routed Shopify order {source['order_id']} for fulfillment review.",
+        }}
     scope = f" for incident {state['incident_ref']}" if state.get("incident_ref") else ""
     return {"supervisor": {
         "agent": "Supervisor", "code": "triage",
@@ -44,6 +59,14 @@ def supervisor(state: FulfillmentState) -> dict:
 
 
 def shopify(state: FulfillmentState) -> dict:
+    source = state.get("source")
+    if source:
+        via = "Admin GraphQL" if source["via"] == "admin_graphql" else "Signed Shopify webhook"
+        return {"shopify": {
+            "agent": "Shopify",
+            "code": "fulfilled" if state["scenario"] == "fulfilled" else "shopify_status",
+            "summary": f"{via} reported {source['status']} for Shopify order {source['order_id']}.",
+        }}
     fulfilled = state["scenario"] == "fulfilled"
     return {"shopify": {
         "agent": "Shopify",
@@ -54,6 +77,11 @@ def shopify(state: FulfillmentState) -> dict:
 
 
 def backend(state: FulfillmentState) -> dict:
+    if state.get("source"):
+        return {"backend": {
+            "agent": "Backend Monitoring", "code": "unavailable",
+            "summary": "Fulfillment-service telemetry is unavailable for this development store.",
+        }}
     scenario = state["scenario"]
     health = {
         "outage": ("degraded", "The simulated fulfillment service reports elevated failures."),
@@ -73,6 +101,8 @@ def order_management(state: FulfillmentState) -> dict:
     }[health_code]
     if shop_code == "fulfilled":
         category, summary = "no_action", "The order has already been fulfilled."
+    elif state.get("source"):
+        summary = "Review the Shopify evidence manually. Service telemetry is unavailable to confirm an outage."
     incident_ref = state.get("incident_ref")
     if incident_ref:
         summary = "Escalate this service incident as one ticket for its affected orders."

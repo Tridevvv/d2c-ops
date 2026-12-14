@@ -32,6 +32,22 @@ CREATE TABLE IF NOT EXISTS case_orders (
     FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
 );
 CREATE INDEX IF NOT EXISTS case_orders_by_case ON case_orders (tenant, case_id);
+CREATE TABLE IF NOT EXISTS case_sources (
+    tenant TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    PRIMARY KEY (tenant, case_id),
+    FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
+);
+CREATE TABLE IF NOT EXISTS case_activity (
+    sequence INTEGER PRIMARY KEY,
+    tenant TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    node TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (tenant, case_id, node),
+    FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
+);
 CREATE TABLE IF NOT EXISTS reviews (
     tenant TEXT NOT NULL,
     case_id TEXT NOT NULL,
@@ -94,7 +110,8 @@ class Storage:
             db.close()
 
     def ingest(
-        self, tenant: str, delivery: str, order: str, scenario: str, incident_ref: str | None = None
+        self, tenant: str, delivery: str, order: str, scenario: str, incident_ref: str | None = None,
+        source: dict | None = None,
     ) -> str:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -133,6 +150,8 @@ class Storage:
                     "INSERT INTO cases (id, tenant, order_ref, scenario, incident_ref) VALUES (?, ?, ?, ?, ?)",
                     (case_id, tenant, order, scenario, incident_ref),
                 )
+                if source:
+                    db.execute("INSERT INTO case_sources VALUES (?, ?, ?)", (tenant, case_id, json.dumps(source)))
             if existing_order is None:
                 db.execute(
                     "INSERT INTO case_orders (tenant, order_ref, case_id) VALUES (?, ?, ?)",
@@ -161,6 +180,17 @@ class Storage:
                 )
             ]
             case["affected_order_count"] = len(case["affected_orders"])
+            source = db.execute(
+                "SELECT evidence FROM case_sources WHERE tenant = ? AND case_id = ?", (tenant, case_id)
+            ).fetchone()
+            case["source"] = json.loads(source["evidence"]) if source else None
+            case["shopify_order_id"] = case["source"]["order_id"] if case["source"] else None
+            case["activity"] = [
+                dict(item) for item in db.execute(
+                    """SELECT sequence, node, recorded_at FROM case_activity
+                       WHERE tenant = ? AND case_id = ? ORDER BY sequence""", (tenant, case_id)
+                )
+            ]
             for key, query in (
                 ("review", "SELECT * FROM reviews WHERE tenant = ? AND case_id = ?"),
                 ("ticket", "SELECT * FROM tickets WHERE tenant = ? AND case_id = ?"),
@@ -169,13 +199,22 @@ class Storage:
                 case[key] = dict(item) if item else None
         return case
 
+    def record_activity(self, tenant: str, case_id: str, node: str) -> None:
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO case_activity (tenant, case_id, node) VALUES (?, ?, ?)
+                   ON CONFLICT (tenant, case_id, node) DO NOTHING""", (tenant, case_id, node)
+            )
+
     def list_cases(self, tenant: str) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
                 """SELECT c.id, c.order_ref, c.scenario, c.status, c.created_at, c.incident_ref,
+                          json_extract(s.evidence, '$.order_id') AS shopify_order_id,
                           (SELECT COUNT(*) FROM case_orders o
                            WHERE o.tenant = c.tenant AND o.case_id = c.id) AS affected_order_count
-                   FROM cases c WHERE c.tenant = ? ORDER BY c.created_at DESC, c.rowid DESC""", (tenant,)
+                   FROM cases c LEFT JOIN case_sources s ON s.tenant = c.tenant AND s.case_id = c.id
+                   WHERE c.tenant = ? ORDER BY c.created_at DESC, c.rowid DESC""", (tenant,)
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -236,6 +275,10 @@ class Storage:
                     """INSERT INTO tickets (id, tenant, case_id, order_ref, category)
                        VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant, case_id) DO NOTHING""",
                     (f"SIM-{case_id}", tenant, case_id, proposal["order_ref"], proposal["category"]),
+                )
+                db.execute(
+                    """INSERT INTO case_activity (tenant, case_id, node) VALUES (?, ?, 'ticket')
+                       ON CONFLICT (tenant, case_id, node) DO NOTHING""", (tenant, case_id)
                 )
             db.execute(
                 "UPDATE cases SET status = ?, findings = ?, proposal = ? WHERE tenant = ? AND id = ?",

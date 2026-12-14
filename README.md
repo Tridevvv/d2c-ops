@@ -44,3 +44,28 @@ In PowerShell, first set `$env:PYTHONPATH = "services/ops"`, then run `python -m
 Run the simulator on loopback with one FastAPI process. It uses synthetic events, public demo credentials, synchronous graph dispatch, deterministic rules and local SQLite persistence under `.runtime/`. Use `D2C_DATA_DIR` to choose a separate data directory. The per-process lock serializes dispatch and review; the simulated ticket and its case status commit together. The tests cover approval retries, duplicate events, tenant and role isolation, and recovery around a checkpoint and ticket commit.
 
 The production architecture calls for PostgreSQL, managed authentication, a separate worker, and Shopify development-store integration. The current demo uses no paid model, real orders, external writes or cloud services.
+
+## Agent factory
+
+Run a new case and open **Show agent factory**. The station buildings represent the four LangGraph nodes and the human review desk. The activity panel reads persisted node completions and approval events for the selected case. **Replay handoffs** animates only routes backed by those records, using playback timing. Cases created before activity collection have no historical trace to replay.
+
+Keep shared orchestration, incident behavior, and factory UI in the main project chat. Open an agent-specific project chat when an agent has a separate build or integration backlog. The first separate thread can be **Shopify Agent · Dev-store integration** when configuring the development store. Continue changes in the same GitHub repository.
+
+## Optional Shopify development store
+
+Create a dev store and a custom app under the same organization in the Shopify Dev Dashboard. Release an app version with `read_orders`, install the app on that development store, and copy the app's Client ID and Client Secret. The backend exchanges those credentials for a temporary token and makes a pinned Admin GraphQL order query for only the ID and fulfillment status. [Create a dev app](https://shopify.dev/docs/apps/build/dev-dashboard/create-apps-using-dev-dashboard) · [Client credentials grant](https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant) · [Order query](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/order)
+
+Set these variables in the PowerShell window that runs FastAPI, then start the backend from that window. Enter the secret at the secure prompt.
+
+```powershell
+$env:D2C_SHOPIFY_SHOP = Read-Host "Shop host (example.myshopify.com)"
+$env:D2C_SHOPIFY_CLIENT_ID = Read-Host "Shopify Client ID"
+$shopifySecret = Read-Host "Shopify Client Secret" -AsSecureString
+$env:D2C_SHOPIFY_CLIENT_SECRET = [System.Net.NetworkCredential]::new("", $shopifySecret).Password
+Remove-Variable shopifySecret
+.\.venv\Scripts\python.exe -m uvicorn --app-dir services/ops d2c_ops.api:app --host 127.0.0.1 --port 8000
+```
+
+Start the dashboard normally, select **Shopify dev store**, and enter the numeric ID of a recent test order. Use the ID at the end of the Shopify order's admin URL, rather than its displayed order number. A fulfilled order is marked **No action**. Other statuses go to **Manual review** because this connector supplies no fulfillment-service telemetry. Shopify cases and simulator cases have separate queues. Dev-store setup is optional for factory replay.
+
+The loopback-only `POST /shopify/fulfillment-webhook` handler also accepts signed Shopify `fulfillments/create` and `fulfillments/update` payloads for the configured shop. It verifies the signature over the raw bytes, records only allowlisted fields on failure/error deliveries, and deduplicates repeated deliveries. The local demo does not register a public webhook subscription. [Shopify webhook verification](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)

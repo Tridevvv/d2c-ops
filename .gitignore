@@ -2,6 +2,8 @@
 .next/
 node_modules/
 .runtime/
+.env
+.env.*
 __pycache__/
 *.pyc
 *.tsbuildinfo
