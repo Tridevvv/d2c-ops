@@ -25,7 +25,7 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). Choose **Service outage** and click **Run simulation**. The simulator sends three order failures with a shared incident reference. The queue displays one incident with all three orders, four agent findings, and one approval for a simulated ticket. Switch stores to view a separate queue. Try **Order-specific failure** for an individual case or **Missing health signal** for manual investigation. [API documentation](http://127.0.0.1:8000/docs) is available while FastAPI is running.
+Open [localhost:3000](http://localhost:3000). Open **Run simulation**, select **Service outage**, and click **Dispatch case**. The simulator sends three order failures with a shared incident reference. The queue displays one incident with all three orders, four agent findings, and one approval for a simulated ticket. Switch stores to view a separate queue. Try **Order-specific failure** for an individual case or **Missing health signal** for manual investigation. [API documentation](http://127.0.0.1:8000/docs) is available while FastAPI is running.
 
 The simulator groups only outage events with a shared `incident_ref` within the same tenant. A repeated delivery or another delivery for the same order leaves the affected-order count unchanged. A late order with that incident reference joins the existing case and retains its prior review and ticket. A distinct outage needs a distinct reference. Incident references are supplied by the simulator, so this demo does not infer a common root cause from production telemetry. Existing per-order cases remain reviewable after the database upgrade.
 
@@ -45,11 +45,15 @@ Run the simulator on loopback with one FastAPI process. It uses synthetic events
 
 The production architecture calls for PostgreSQL, managed authentication, a separate worker, and Shopify development-store integration. The current demo uses no paid model, real orders, external writes or cloud services.
 
-## Agent factory
+## Agent City
 
-Run a new case and open **Show agent factory**. The station buildings represent the four LangGraph nodes and the human review desk. The activity panel reads persisted node completions and approval events for the selected case. **Replay handoffs** animates only routes backed by those records, using playback timing. Cases created before activity collection have no historical trace to replay.
+The city fills the dashboard viewport. Run a simulation or select an existing case using **Case queue**. Hover over a building or courier for a summary. Click, tap, or use the keyboard to inspect evidence, recorded handoffs, or workload details. Use the **Human Review** building to approve or reject a pending ticket. The inspector closes with **Close** or Escape.
 
-Keep shared orchestration, incident behavior, and factory UI in the main project chat. Open an agent-specific project chat when an agent has a separate build or integration backlog. The first separate thread can be **Shopify Agent · Dev-store integration** when configuring the development store. Continue changes in the same GitHub repository.
+The four agent buildings and the Human Review hall represent the workflow's recorded participants. The couriers replay persisted node completions and approval events for the selected case. Hovering or focusing a courier pauses its handoff. **Replay handoffs** starts playback again. Cases created before activity collection have no historical trace to replay.
+
+Drag the WebGL city to orbit, scroll or pinch to zoom, and use **Reset view** to return to the default angle. **Theme** changes the world palette and controls and saves the choice in this browser. The interactive map remains available when WebGL initialization fails or the rendering context is lost.
+
+Keep shared orchestration, incident behavior, and city UI in the main project chat. Open an agent-specific project chat when an agent has a separate build or integration backlog. The first separate thread can be **Shopify Agent · Dev-store integration** when configuring the development store. Continue changes in the same GitHub repository.
 
 ## Optional Shopify development store
 
@@ -66,6 +70,6 @@ Remove-Variable shopifySecret
 .\.venv\Scripts\python.exe -m uvicorn --app-dir services/ops d2c_ops.api:app --host 127.0.0.1 --port 8000
 ```
 
-Start the dashboard normally, select **Shopify dev store**, and enter the numeric ID of a recent test order. Use the ID at the end of the Shopify order's admin URL, rather than its displayed order number. A fulfilled order is marked **No action**. Other statuses go to **Manual review** because this connector supplies no fulfillment-service telemetry. Shopify cases and simulator cases have separate queues. Dev-store setup is optional for factory replay.
+Start the dashboard normally, select **Shopify dev store**, and enter the numeric ID of a recent test order. Use the ID at the end of the Shopify order's admin URL, rather than its displayed order number. A fulfilled order is marked **No action**. Other statuses go to **Manual review** because this connector supplies no fulfillment-service telemetry. Shopify cases and simulator cases have separate queues. Dev-store setup is optional for city replay.
 
 The loopback-only `POST /shopify/fulfillment-webhook` handler also accepts signed Shopify `fulfillments/create` and `fulfillments/update` payloads for the configured shop. It verifies the signature over the raw bytes, records only allowlisted fields on failure/error deliveries, and deduplicates repeated deliveries. The local demo does not register a public webhook subscription. [Shopify webhook verification](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)
