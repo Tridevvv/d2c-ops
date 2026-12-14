@@ -51,6 +51,9 @@ h3 { font-size: 1rem; }
 .badge.ticket_created { color: #0c583b; background: #dff3e6; }
 .badge.rejected { color: #80352e; background: #f9e6e2; }
 .detail-body { padding: 20px; }
+.affected { margin-bottom: 18px; }
+.affected ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 8px 0 0; }
+.affected li { border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: .85rem; }
 .timeline { margin: 12px 0 18px; padding: 0; list-style: none; border-left: 2px solid #d0e5d7; }
 .timeline li { position: relative; padding: 2px 0 14px 16px; }
 .timeline li:last-child { padding-bottom: 0; }

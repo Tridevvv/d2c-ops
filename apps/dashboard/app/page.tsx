@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const tenants = {
   northstar: { name: "Northstar Supply", key: "northstar-operator-demo" },
@@ -23,8 +23,17 @@ const statuses = {
   rejected: "Rejected",
 };
 type Status = keyof typeof statuses;
-type CaseRow = { id: string; order_ref: string; status: Status; scenario: Scenario; created_at: string };
+type CaseRow = {
+  id: string;
+  order_ref: string;
+  status: Status;
+  scenario: Scenario;
+  created_at: string;
+  incident_ref: string | null;
+  affected_order_count: number;
+};
 type Detail = CaseRow & {
+  affected_orders: string[];
   findings: { agent: string; code: string; summary: string }[];
   proposal: { digest: string; category: string } | null;
   review: { reviewer: string; decision: string; reason: string; decided_at: string } | null;
@@ -81,6 +90,7 @@ function Workbench({ tenant }: { tenant: Tenant }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [listRevision, reloadList] = useState(0);
+  const simulation = useRef<{ id: string; scenario: Scenario } | null>(null);
 
   useEffect(() => {
     let ignore = false;
@@ -122,10 +132,27 @@ function Workbench({ tenant }: { tenant: Tenant }) {
   }
 
   function simulate() {
-    const id = window.crypto.randomUUID();
-    return submit((store) => api(store, "/events", {
-      delivery_id: id, order_ref: `ORD-${id.slice(0, 8).toUpperCase()}`, scenario,
-    }));
+    const run = simulation.current?.scenario === scenario
+      ? simulation.current
+      : { id: window.crypto.randomUUID(), scenario };
+    simulation.current = run;
+    const group = run.scenario === "outage";
+    const code = run.id.replaceAll("-", "").slice(0, 12).toUpperCase();
+    return submit(async (store) => {
+      const send = (sequence: number) => api<Detail>(store, "/events", {
+        delivery_id: `${run.id}-${sequence}`,
+        order_ref: `ORD-${code}-${sequence}`,
+        scenario: run.scenario,
+        ...(group ? { incident_ref: `INC-${code}` } : {}),
+      });
+      let result = await send(1);
+      if (group) {
+        await send(2);
+        result = await send(3);
+      }
+      simulation.current = null;
+      return result;
+    });
   }
 
   function decide(decision: "approve" | "reject") {
@@ -158,7 +185,9 @@ function Workbench({ tenant }: { tenant: Tenant }) {
           {cases.map((row) => <li key={row.id}><button
             className="case-button" aria-pressed={row.id === selection} disabled={busy}
             onClick={() => { setError(""); setReason(""); setSelection(row.id); }}>
-            <span><strong>{row.order_ref}</strong><small>{scenarios[row.scenario]}</small></span>
+            <span><strong>{row.incident_ref ?? row.order_ref}</strong>
+              <small>{row.incident_ref ? `Service outage · ${row.affected_order_count} affected` : scenarios[row.scenario]}</small>
+            </span>
             <Badge status={row.status} />
           </button></li>)}
         </ul>
@@ -167,15 +196,21 @@ function Workbench({ tenant }: { tenant: Tenant }) {
         {!selection && <p className="empty">Select a case to review its evidence.</p>}
         {selection && (!detail || detail.id !== selection) && !error && <p className="empty">Loading case…</p>}
         {detail && detail.id === selection && <>
-          <div className="panel-heading"><h2>{detail.order_ref}</h2><Badge status={detail.status} /></div>
+          <div className="panel-heading"><h2>{detail.incident_ref ?? detail.order_ref}</h2><Badge status={detail.status} /></div>
           <div className="detail-body">
+            {detail.incident_ref && <section className="affected">
+              <h3>Affected orders ({detail.affected_order_count})</h3>
+              <ul>{detail.affected_orders.map((order) => <li key={order}>{order}</li>)}</ul>
+            </section>}
             <h3>Agent findings</h3>
             <ol className="timeline">{detail.findings.map((finding) => <li key={finding.agent}>
               <strong>{finding.agent}</strong><p>{finding.summary}</p>
             </li>)}</ol>
             {detail.status === "awaiting_approval" && <section className="review">
               <h3>Proposed action</h3>
-              <p>Create a simulated operations ticket for this order.</p>
+              <p>{detail.incident_ref
+                ? "Create one simulated operations ticket for this service incident."
+                : "Create a simulated operations ticket for this order."}</p>
               <label>Decision note <textarea value={reason} maxLength={500} rows={2} onChange={(event) => setReason(event.target.value)} /></label>
               <div className="review-actions">
                 <button disabled={busy} onClick={() => decide("reject")}>Reject</button>

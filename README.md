@@ -25,7 +25,9 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). Choose **Service outage**, click **Run simulation**, and approve or reject the proposed ticket. Switch stores to view a separate queue. Try **Missing health signal** for a case that requires manual investigation. [API documentation](http://127.0.0.1:8000/docs) is available while FastAPI is running.
+Open [localhost:3000](http://localhost:3000). Choose **Service outage** and click **Run simulation**. The simulator sends three order failures with a shared incident reference. The queue displays one incident with all three orders, four agent findings, and one approval for a simulated ticket. Switch stores to view a separate queue. Try **Order-specific failure** for an individual case or **Missing health signal** for manual investigation. [API documentation](http://127.0.0.1:8000/docs) is available while FastAPI is running.
+
+The simulator groups only outage events with a shared `incident_ref` within the same tenant. A repeated delivery or another delivery for the same order leaves the affected-order count unchanged. A late order with that incident reference joins the existing case and retains its prior review and ticket. A distinct outage needs a distinct reference. Incident references are supplied by the simulator, so this demo does not infer a common root cause from production telemetry. Existing per-order cases remain reviewable after the database upgrade.
 
 ## Verify
 

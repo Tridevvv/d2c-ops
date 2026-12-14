@@ -1,6 +1,6 @@
 from hashlib import sha256
 import json
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
@@ -20,11 +20,13 @@ class Proposal(TypedDict):
     order_ref: str
     category: str
     digest: str
+    incident_ref: NotRequired[str]
 
 
 class FulfillmentState(TypedDict, total=False):
     order_ref: str
     scenario: Scenario
+    incident_ref: str | None
     supervisor: Finding
     shopify: Finding
     backend: Finding
@@ -34,9 +36,10 @@ class FulfillmentState(TypedDict, total=False):
 
 
 def supervisor(state: FulfillmentState) -> dict:
+    scope = f" for incident {state['incident_ref']}" if state.get("incident_ref") else ""
     return {"supervisor": {
         "agent": "Supervisor", "code": "triage",
-        "summary": f"Requested order {state['order_ref']} and fulfillment service evidence.",
+        "summary": f"Requested order {state['order_ref']} and fulfillment service evidence{scope}.",
     }}
 
 
@@ -45,8 +48,8 @@ def shopify(state: FulfillmentState) -> dict:
     return {"shopify": {
         "agent": "Shopify",
         "code": "fulfilled" if fulfilled else "fulfillment_failed",
-        "summary": ("The simulator confirms this order is fulfilled."
-                    if fulfilled else "The simulator confirms fulfillment failed."),
+        "summary": ("The simulator confirms this order is fulfilled." if fulfilled
+                    else f"The simulator confirms fulfillment failed for {state['order_ref']}."),
     }}
 
 
@@ -70,6 +73,9 @@ def order_management(state: FulfillmentState) -> dict:
     }[health_code]
     if shop_code == "fulfilled":
         category, summary = "no_action", "The order has already been fulfilled."
+    incident_ref = state.get("incident_ref")
+    if incident_ref:
+        summary = "Escalate this service incident as one ticket for its affected orders."
     updates = {"order_management": {"agent": "Order Management", "code": category, "summary": summary}}
     if category in {"order_issue", "service_outage"}:
         parameters = {
@@ -77,6 +83,8 @@ def order_management(state: FulfillmentState) -> dict:
             "order_ref": state["order_ref"],
             "category": category,
         }
+        if incident_ref:
+            parameters["incident_ref"] = incident_ref
         canonical = json.dumps(parameters, sort_keys=True, separators=(",", ":"))
         updates["proposal"] = {**parameters, "digest": sha256(canonical.encode()).hexdigest()}
     return updates

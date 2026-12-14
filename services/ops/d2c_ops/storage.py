@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS deliveries (
     PRIMARY KEY (tenant, delivery_id),
     FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
 );
+CREATE TABLE IF NOT EXISTS case_orders (
+    tenant TEXT NOT NULL,
+    order_ref TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    PRIMARY KEY (tenant, order_ref),
+    FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
+);
+CREATE INDEX IF NOT EXISTS case_orders_by_case ON case_orders (tenant, case_id);
 CREATE TABLE IF NOT EXISTS reviews (
     tenant TEXT NOT NULL,
     case_id TEXT NOT NULL,
@@ -62,6 +70,17 @@ class Storage:
         with self.connection() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            # Upgrade existing local simulator databases without changing their case or graph IDs.
+            if "incident_ref" not in {column["name"] for column in db.execute("PRAGMA table_info(cases)")}:
+                db.execute("ALTER TABLE cases ADD COLUMN incident_ref TEXT")
+            if "order_ref" not in {column["name"] for column in db.execute("PRAGMA table_info(deliveries)")}:
+                db.execute("ALTER TABLE deliveries ADD COLUMN order_ref TEXT")
+            db.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS cases_by_incident ON cases (tenant, incident_ref)
+                   WHERE incident_ref IS NOT NULL"""
+            )
+            db.execute("INSERT OR IGNORE INTO case_orders SELECT tenant, order_ref, id FROM cases")
 
     @contextmanager
     def connection(self):
@@ -74,41 +93,74 @@ class Storage:
         finally:
             db.close()
 
-    def ingest(self, tenant: str, delivery: str, order: str, scenario: str) -> str:
+    def ingest(
+        self, tenant: str, delivery: str, order: str, scenario: str, incident_ref: str | None = None
+    ) -> str:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             delivered = db.execute(
-                """SELECT cases.* FROM deliveries JOIN cases
+                """SELECT cases.id, cases.scenario, cases.incident_ref,
+                          COALESCE(deliveries.order_ref, cases.order_ref) AS order_ref
+                   FROM deliveries JOIN cases
                    ON deliveries.tenant = cases.tenant AND deliveries.case_id = cases.id
-                   WHERE deliveries.tenant = ? AND delivery_id = ?""",
+                   WHERE deliveries.tenant = ? AND deliveries.delivery_id = ?""",
                 (tenant, delivery),
             ).fetchone()
             if delivered:
-                if (delivered["order_ref"], delivered["scenario"]) != (order, scenario):
+                if (delivered["order_ref"], delivered["scenario"], delivered["incident_ref"]) != (
+                    order, scenario, incident_ref
+                ):
                     raise Conflict("This delivery ID already refers to a different event.")
                 return delivered["id"]
-            existing = db.execute(
-                "SELECT id, scenario FROM cases WHERE tenant = ? AND order_ref = ?", (tenant, order)
+            existing_order = db.execute(
+                """SELECT c.id, c.scenario, c.incident_ref FROM case_orders o JOIN cases c
+                   ON c.tenant = o.tenant AND c.id = o.case_id
+                   WHERE o.tenant = ? AND o.order_ref = ?""",
+                (tenant, order),
             ).fetchone()
-            if existing and existing["scenario"] != scenario:
-                raise Conflict("This simulated order already belongs to a different scenario.")
-            case_id = existing["id"] if existing else str(uuid4())
-            if not existing:
+            if existing_order and (existing_order["scenario"], existing_order["incident_ref"]) != (
+                scenario, incident_ref
+            ):
+                raise Conflict("This simulated order already belongs to a different case.")
+            existing_case = existing_order
+            if existing_case is None and incident_ref is not None:
+                existing_case = db.execute(
+                    "SELECT id FROM cases WHERE tenant = ? AND incident_ref = ?", (tenant, incident_ref)
+                ).fetchone()
+            case_id = existing_case["id"] if existing_case else str(uuid4())
+            if existing_case is None:
                 db.execute(
-                    "INSERT INTO cases (id, tenant, order_ref, scenario) VALUES (?, ?, ?, ?)",
-                    (case_id, tenant, order, scenario),
+                    "INSERT INTO cases (id, tenant, order_ref, scenario, incident_ref) VALUES (?, ?, ?, ?, ?)",
+                    (case_id, tenant, order, scenario, incident_ref),
                 )
-            db.execute("INSERT INTO deliveries VALUES (?, ?, ?)", (tenant, delivery, case_id))
+            if existing_order is None:
+                db.execute(
+                    "INSERT INTO case_orders (tenant, order_ref, case_id) VALUES (?, ?, ?)",
+                    (tenant, order, case_id),
+                )
+            db.execute(
+                "INSERT INTO deliveries (tenant, delivery_id, case_id, order_ref) VALUES (?, ?, ?, ?)",
+                (tenant, delivery, case_id, order),
+            )
         return case_id
 
     def view(self, tenant: str, case_id: str) -> dict:
         with self.connection() as db:
+            db.execute("BEGIN")
             row = db.execute("SELECT * FROM cases WHERE tenant = ? AND id = ?", (tenant, case_id)).fetchone()
             if row is None:
                 raise MissingCase()
             case = dict(row)
             case["findings"] = json.loads(case["findings"])
             case["proposal"] = json.loads(case["proposal"]) if case["proposal"] else None
+            case["affected_orders"] = [
+                item["order_ref"]
+                for item in db.execute(
+                    "SELECT order_ref FROM case_orders WHERE tenant = ? AND case_id = ? ORDER BY order_ref",
+                    (tenant, case_id),
+                )
+            ]
+            case["affected_order_count"] = len(case["affected_orders"])
             for key, query in (
                 ("review", "SELECT * FROM reviews WHERE tenant = ? AND case_id = ?"),
                 ("ticket", "SELECT * FROM tickets WHERE tenant = ? AND case_id = ?"),
@@ -120,8 +172,10 @@ class Storage:
     def list_cases(self, tenant: str) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
-                """SELECT id, order_ref, scenario, status, created_at FROM cases
-                   WHERE tenant = ? ORDER BY created_at DESC, rowid DESC""", (tenant,)
+                """SELECT c.id, c.order_ref, c.scenario, c.status, c.created_at, c.incident_ref,
+                          (SELECT COUNT(*) FROM case_orders o
+                           WHERE o.tenant = c.tenant AND o.case_id = c.id) AS affected_order_count
+                   FROM cases c WHERE c.tenant = ? ORDER BY c.created_at DESC, c.rowid DESC""", (tenant,)
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -165,12 +219,17 @@ class Storage:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if status == "ticket_created":
+                target = db.execute(
+                    "SELECT incident_ref, order_ref FROM cases WHERE tenant = ? AND id = ?", (tenant, case_id)
+                ).fetchone()
                 review = db.execute(
                     "SELECT decision, digest FROM reviews WHERE tenant = ? AND case_id = ?",
                     (tenant, case_id),
                 ).fetchone()
-                if (not review or review["decision"] != "approve"
+                if (not target or not review or review["decision"] != "approve"
                         or review["digest"] != proposal["digest"]
+                        or target["incident_ref"] != proposal.get("incident_ref")
+                        or target["order_ref"] != proposal["order_ref"]
                         or proposal["operation"] != "create_simulated_ticket"):
                     raise Conflict("Ticket creation requires approval of this exact simulation proposal.")
                 db.execute(

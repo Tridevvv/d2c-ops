@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from .storage import Conflict, MissingCase, Storage
 from .workflow import Decision, Scenario, compile_workflow
@@ -38,6 +38,13 @@ class SimulatedEvent(BaseModel):
     delivery_id: Identifier
     order_ref: Identifier
     scenario: Scenario
+    incident_ref: Identifier | None = None
+
+    @model_validator(mode="after")
+    def validate_incident(self):
+        if self.incident_ref is not None and self.scenario != "outage":
+            raise ValueError("Only service outage events can join an incident.")
+        return self
 
 
 class Approval(BaseModel):
@@ -73,11 +80,15 @@ class Triage:
 
     def advance(self, tenant: str, case_id: str) -> dict:
         case = self.storage.view(tenant, case_id)
+        if case["status"] == "awaiting_approval" and not case["review"]:
+            return case
+        if case["status"] in {"ticket_created", "rejected", "manual_review", "no_action"}:
+            return case
         config = {"configurable": {"thread_id": f"{tenant}/{case_id}"}}
         snapshot = self.graph.get_state(config)
         if not snapshot.values:
             self.graph.invoke(
-                {"order_ref": case["order_ref"], "scenario": case["scenario"]},
+                {"order_ref": case["order_ref"], "scenario": case["scenario"], "incident_ref": case["incident_ref"]},
                 config, durability="sync",
             )
             snapshot = self.graph.get_state(config)
@@ -138,7 +149,9 @@ def create_app(directory: Path | None = None) -> FastAPI:
     def intake(body: SimulatedEvent, request: Request, actor: Annotated[Actor, Depends(operator)]):
         triage = request.app.state.triage
         with triage.lock:
-            case_id = triage.storage.ingest(actor.tenant, body.delivery_id, body.order_ref, body.scenario)
+            case_id = triage.storage.ingest(
+                actor.tenant, body.delivery_id, body.order_ref, body.scenario, body.incident_ref
+            )
             return triage.advance(actor.tenant, case_id)
 
     @app.post("/cases/{case_id}/decision")

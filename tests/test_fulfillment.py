@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,10 +21,12 @@ class FulfillmentTest(unittest.TestCase):
     def client(self, **options):
         return TestClient(create_app(self.path), **options)
 
-    def simulate(self, client, scenario="outage", delivery="evt-1", order="ORD-1", headers=NORTHSTAR):
+    def simulate(self, client, scenario="outage", delivery="evt-1", order="ORD-1", headers=NORTHSTAR,
+                 incident=None):
         response = client.post(
             "/events", headers=headers,
-            json={"delivery_id": delivery, "order_ref": order, "scenario": scenario},
+            json={"delivery_id": delivery, "order_ref": order, "scenario": scenario,
+                  "incident_ref": incident},
         )
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
@@ -97,3 +100,66 @@ class FulfillmentTest(unittest.TestCase):
             self.assertEqual(client.get("/cases", headers=NORTHSTAR).json()[0]["status"], "awaiting_approval")
             body["order_ref"] = "ORD-2"
             self.assertEqual(client.post("/events", headers=NORTHSTAR, json=body).status_code, 409)
+
+    def test_incident_groups_out_of_order_arrivals_and_preserves_one_ticket(self):
+        with self.client() as client:
+            case = self.simulate(client, delivery="evt-3", order="ORD-3", incident="INC-1")
+            second = self.simulate(client, delivery="evt-1", order="ORD-1", incident="INC-1")
+            self.assertEqual(second["id"], case["id"])
+            self.assertEqual(second["proposal"], case["proposal"])
+            self.assertEqual(second["proposal"]["incident_ref"], "INC-1")
+            self.assertEqual(second["affected_orders"], ["ORD-1", "ORD-3"])
+            for delivery in ("evt-1", "evt-1-redelivery"):
+                replayed = self.simulate(client, delivery=delivery, order="ORD-1", incident="INC-1")
+                self.assertEqual(replayed["affected_order_count"], 2)
+            queue = client.get("/cases", headers=NORTHSTAR).json()
+            self.assertEqual([(row["id"], row["affected_order_count"]) for row in queue], [(case["id"], 2)])
+        with self.client() as client:
+            approved = self.decide(client, case).json()
+            self.assertEqual(approved["status"], "ticket_created")
+            late = self.simulate(client, delivery="evt-2", order="ORD-2", incident="INC-1")
+            self.assertEqual(late["affected_orders"], ["ORD-1", "ORD-2", "ORD-3"])
+            self.assertEqual(late["ticket"], approved["ticket"])
+            self.assertEqual(late["review"], approved["review"])
+            self.assertEqual(self.decide(client, case).json()["ticket"], approved["ticket"])
+        with sqlite3.connect(self.path / "ops.sqlite") as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 1)
+
+    def test_incident_reference_is_tenant_scoped_and_orders_cannot_be_reassigned(self):
+        with self.client() as client:
+            north = self.simulate(client, incident="INC-1")
+            day = self.simulate(client, headers=DAYMARK, incident="INC-1")
+            other = self.simulate(client, delivery="evt-2", order="ORD-2", incident="INC-2")
+            self.assertEqual(len({north["id"], day["id"], other["id"]}), 3)
+            unrelated = self.simulate(client, scenario="order_issue", delivery="evt-3", order="ORD-3")
+            self.assertIsNone(unrelated["incident_ref"])
+            self.assertEqual(unrelated["affected_orders"], ["ORD-3"])
+            self.assertEqual(client.post("/events", headers=NORTHSTAR, json={
+                "delivery_id": "evt-4", "order_ref": "ORD-1", "scenario": "outage", "incident_ref": "INC-2",
+            }).status_code, 409)
+            self.assertEqual(client.post("/events", headers=NORTHSTAR, json={
+                "delivery_id": "evt-1", "order_ref": "ORD-2", "scenario": "outage", "incident_ref": "INC-1",
+            }).status_code, 409)
+            self.assertEqual(client.post("/events", headers=NORTHSTAR, json={
+                "delivery_id": "evt-5", "order_ref": "ORD-5", "scenario": "order_issue", "incident_ref": "INC-1",
+            }).status_code, 422)
+
+    def test_upgrade_preserves_legacy_deliveries_and_waiting_approval(self):
+        with self.client() as client:
+            original = self.simulate(client)
+        db = sqlite3.connect(self.path / "ops.sqlite")
+        try:
+            db.executescript("""
+                DROP TABLE case_orders;
+                DROP INDEX cases_by_incident;
+                ALTER TABLE deliveries DROP COLUMN order_ref;
+                ALTER TABLE cases DROP COLUMN incident_ref;
+            """)
+        finally:
+            db.close()
+        with self.client() as client:
+            case = self.simulate(client)
+            self.assertEqual(case["id"], original["id"])
+            self.assertEqual(case["proposal"], original["proposal"])
+            self.assertEqual(case["affected_orders"], ["ORD-1"])
+            self.assertEqual(self.decide(client, case).json()["status"], "ticket_created")
