@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Factory, { type Activity } from "./factory";
+import City, { stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
+import { themes, type ThemeName } from "./themes";
 
 const tenants = {
   northstar: { name: "Northstar Supply", key: "northstar-operator-demo" },
@@ -71,25 +72,37 @@ function caseName(row: CaseRow) {
   return row.incident_ref ?? (row.shopify_order_id ? `Order ${row.shopify_order_id}` : row.order_ref);
 }
 
+type Panel =
+  | { type: "queue" | "operations" | "case" }
+  | { type: "station"; id: Station }
+  | { type: "workload"; work: Workload };
+
+const findingsByStation: Partial<Record<Station, string>> = {
+  supervisor: "Supervisor",
+  shopify: "Shopify",
+  backend: "Backend Monitoring",
+  order: "Order Management",
+};
+
 export default function Dashboard() {
   const [tenant, setTenant] = useState<Tenant>("northstar");
-  return (
-    <>
-      <header className="topbar"><div className="top-inner">
-        <span className="brand"><span className="brand-mark" aria-hidden="true">D</span>D2C Ops</span>
-        <div className="workspace">
-          <span className="environment"><span aria-hidden="true" />{tenant === "shopify-dev" ? "Read-only" : "Simulator"}</span>
-          <label htmlFor="store-selector">Store</label><select id="store-selector" value={tenant} onChange={(event) => setTenant(event.target.value as Tenant)}>
-            {Object.entries(tenants).map(([id, store]) => <option key={id} value={id}>{store.name}</option>)}
-          </select>
-        </div>
-      </div></header>
-      <Workbench key={tenant} tenant={tenant} />
-    </>
-  );
+  const [theme, setTheme] = useState<ThemeName>("harbor");
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("d2c-city-theme");
+      if (saved && Object.hasOwn(themes, saved)) setTheme(saved as ThemeName);
+    } catch { /* A blocked browser store should not prevent use of the dashboard. */ }
+  }, []);
+  function chooseTheme(value: ThemeName) {
+    setTheme(value);
+    try { window.localStorage.setItem("d2c-city-theme", value); } catch { /* Optional preference. */ }
+  }
+  return <Workbench key={tenant} tenant={tenant} onTenant={setTenant} theme={theme} onTheme={chooseTheme} />;
 }
 
-function Workbench({ tenant }: { tenant: Tenant }) {
+function Workbench({ tenant, onTenant, theme, onTheme }: {
+  tenant: Tenant; onTenant: (tenant: Tenant) => void; theme: ThemeName; onTheme: (theme: ThemeName) => void;
+}) {
   const [cases, setCases] = useState<CaseRow[]>([]);
   const [selection, setSelection] = useState<string>();
   const [detail, setDetail] = useState<Detail>();
@@ -99,10 +112,45 @@ function Workbench({ tenant }: { tenant: Tenant }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [listRevision, reloadList] = useState(0);
-  const [factoryOpen, setFactoryOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [themesOpen, setThemesOpen] = useState(false);
+  const themeControl = useRef<HTMLDivElement>(null);
+  const themeTrigger = useRef<HTMLButtonElement>(null);
+  const [autoReplay, setAutoReplay] = useState<string>();
   const [shopifyOrder, setShopifyOrder] = useState("");
   const simulation = useRef<{ id: string; scenario: Scenario } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const isShopify = tenant === "shopify-dev";
+  const selected = selection !== undefined && detail?.id === selection ? detail : undefined;
+  const drawerOpen = panel !== null;
+
+  function openPanel(next: Panel) {
+    if (!panel && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+    setPanel(next);
+  }
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    closeButton.current?.focus();
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setPanel(null);
+    }
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      opener.current?.focus();
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!themesOpen) return;
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !themeControl.current?.contains(event.target)) setThemesOpen(false);
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [themesOpen]);
 
   useEffect(() => {
     let ignore = false;
@@ -111,8 +159,7 @@ function Workbench({ tenant }: { tenant: Tenant }) {
         const rows = await api<CaseRow[]>(tenant, "/cases");
         if (!ignore) {
           setCases(rows);
-          const processing = rows.find(row => row.status === "processing");
-          if (busy && processing) setSelection(current => current ?? processing.id);
+          setSelection(current => current ?? rows[0]?.id);
         }
       } catch (failure) {
         if (!ignore && reportError && failure instanceof Error) setError(failure.message);
@@ -121,9 +168,9 @@ function Workbench({ tenant }: { tenant: Tenant }) {
       }
     }
     void refresh(true);
-    const timer = factoryOpen || isShopify ? window.setInterval(() => void refresh(false), 1800) : undefined;
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(false); }, 2200);
     return () => { ignore = true; window.clearInterval(timer); };
-  }, [tenant, listRevision, factoryOpen, isShopify, busy]);
+  }, [tenant, listRevision]);
 
   useEffect(() => {
     if (!selection) return;
@@ -138,17 +185,18 @@ function Workbench({ tenant }: { tenant: Tenant }) {
       }
     }
     void refresh(true);
-    const timer = factoryOpen ? window.setInterval(() => void refresh(false), 900) : undefined;
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(false); }, 1250);
     return () => { ignore = true; window.clearInterval(timer); };
-  }, [tenant, selection, listRevision, factoryOpen]);
+  }, [tenant, selection, listRevision]);
 
-  async function submit(action: (value: Tenant) => Promise<Detail>) {
+  async function submit(action: (value: Tenant) => Promise<Detail>, showRoute = false) {
     setBusy(true);
     setError("");
     try {
       const result = await action(tenant);
       setSelection(result.id);
       setDetail(result);
+      if (showRoute) { setAutoReplay(result.id); setPanel(null); }
       setReason("");
       reloadList((revision) => revision + 1);
     } catch (failure) {
@@ -179,106 +227,180 @@ function Workbench({ tenant }: { tenant: Tenant }) {
       }
       simulation.current = null;
       return result;
-    });
+    }, true);
   }
 
   function decide(decision: "approve" | "reject") {
-    if (!detail?.proposal) return;
-    const { id, proposal } = detail;
+    if (!selected?.proposal) return;
+    const { id, proposal } = selected;
     return submit((store) => api(store, `/cases/${id}/decision`, {
       decision, digest: proposal.digest, reason,
     }));
   }
 
-  const selected = detail?.id === selection ? detail : undefined;
-  return <main>
-    <section className="heading">
-      <div><h1>Fulfillment exceptions</h1><p>Review agent findings and decide which cases need a ticket.</p></div>
-      <div className="simulation">
-        {isShopify ? <form className="shopify-form" onSubmit={(event) => {
-          event.preventDefault();
-          if (/^[1-9][0-9]{0,19}$/.test(shopifyOrder)) {
-            void submit((store) => api(store, `/shopify/orders/${shopifyOrder}/inspect`, {}));
-          }
+  const observations: Partial<Record<Station, string>> = {};
+  for (const [station, agent] of Object.entries(findingsByStation)) {
+    observations[station as Station] = selected?.findings.find(finding => finding.agent === agent)?.summary;
+  }
+  if (selected) observations.operator = selected.ticket ? `Ticket ${selected.ticket.id} recorded.` : statuses[selected.status];
+
+  const caseLabel = selected ? caseName(selected) : undefined;
+  const panelTitle = panel?.type === "station" ? stations[panel.id].name
+    : panel?.type === "workload" ? panel.work.title
+    : panel?.type === "queue" ? "Case queue"
+    : panel?.type === "operations" ? isShopify ? "Inspect Shopify order" : "Dispatch simulation"
+    : caseLabel ?? "Case details";
+  const showCase = panel?.type === "case" || (panel?.type === "station" && panel.id === "operator");
+  const stationHistory = panel?.type === "station" && selected
+    ? stationWorkloads(panel.id, selected.activity, caseName(selected)) : [];
+
+  return <main className="city-dashboard" data-theme={theme}>
+    <City caseId={selection}
+      activity={selected?.activity ?? []} caseName={caseLabel} autoPlay={autoReplay === selection}
+      pausedByInspector={drawerOpen} observations={observations} palette={themes[theme]}
+      onStation={id => openPanel({ type: "station", id })}
+      onWorkload={work => openPanel({ type: "workload", work })} />
+
+    <header className="city-header">
+      <div className="city-brand"><span className="city-brand-icon" aria-hidden="true">D</span>
+        <div><h1>D2C Ops</h1><span>Agent City</span></div>
+      </div>
+      <div className="city-controls">
+        <label className="city-store"><span>Store</span>
+          <select aria-label="Store" value={tenant} onChange={event => onTenant(event.target.value as Tenant)}>
+            {Object.entries(tenants).map(([id, store]) => <option key={id} value={id}>{store.name}</option>)}
+          </select>
+        </label>
+        <div className="theme-control" ref={themeControl} onKeyDown={event => {
+          if (event.key === "Escape" && themesOpen) { setThemesOpen(false); themeTrigger.current?.focus(); }
         }}>
-          <div className="simulation-field">
-            <label htmlFor="shopify-order">Numeric Shopify order ID</label>
-            <input id="shopify-order" value={shopifyOrder} inputMode="numeric" pattern="[1-9][0-9]{0,19}"
-              required disabled={busy} onChange={(event) => setShopifyOrder(event.target.value)} />
-          </div>
-          <button className="primary" disabled={busy}>Inspect order</button>
-        </form> : <>
-        <div className="simulation-field"><label htmlFor="scenario-selector">Scenario</label><select id="scenario-selector" value={scenario} disabled={busy} onChange={(event) => setScenario(event.target.value as Scenario)}>
-          {Object.entries(scenarios).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></div>
-        <button className="primary" disabled={busy} onClick={simulate}>Run simulation</button>
-        </>}
-        <button aria-expanded={factoryOpen} onClick={() => setFactoryOpen(!factoryOpen)}>
-          {factoryOpen ? "Hide agent factory" : "Show agent factory"}
+          <button type="button" className="hud-button theme-trigger" ref={themeTrigger} aria-expanded={themesOpen}
+            aria-controls="theme-options" aria-label="Visual theme" onClick={() => setThemesOpen(!themesOpen)}>
+            <span className="theme-icon" aria-hidden="true" /> <span className="theme-text">Theme</span>
+          </button>
+          {themesOpen && <div className="theme-popover" id="theme-options">
+            <h2>Visual theme</h2>
+            {(Object.entries(themes) as [ThemeName, (typeof themes)[ThemeName]][]).map(([key, option]) =>
+              <button type="button" key={key} aria-pressed={theme === key}
+                onClick={() => { onTheme(key); setThemesOpen(false); themeTrigger.current?.focus(); }}>
+                <span className="theme-swatches" aria-hidden="true">{option.colors.map(color =>
+                  <i key={color} style={{ background: color }} />)}</span>
+                {option.name}
+              </button>)}
+          </div>}
+        </div>
+        <button type="button" className="hud-button hud-highlight" onClick={() => openPanel({ type: "operations" })}>
+          {isShopify ? "Inspect order" : "Run simulation"}
         </button>
       </div>
-    </section>
-    {error && <div className="error" role="alert">{error} <button onClick={() => {
-      setError(""); reloadList((revision) => revision + 1);
-    }}>Refresh</button></div>}
-    {factoryOpen && <Factory key={selection ?? "empty"} name={selected && caseName(selected)}
-      activity={selected?.activity ?? []} />}
-    <div className="panels">
-      <section className="panel queue">
-        <div className="panel-heading"><h2>Case queue</h2><span>{cases.length} {cases.length === 1 ? "case" : "cases"}</span></div>
-        {loading && <p className="empty">Loading cases…</p>}
-        {!loading && !cases.length && <p className="empty">
-          {isShopify ? "Inspect a development-store order to start triage." : "Run a simulation to start triage."}
-        </p>}
-        <ul>
-          {cases.map((row) => <li key={row.id}><button
-            className="case-button" aria-pressed={row.id === selection} disabled={busy}
-            onClick={() => { setError(""); setReason(""); setSelection(row.id); }}>
-            <span><strong>{caseName(row)}</strong>
-              <small>{row.shopify_order_id ? "Shopify evidence" : row.incident_ref
-                ? `Service outage · ${row.affected_order_count} affected` : scenarios[row.scenario]}</small>
-            </span>
-            <Badge status={row.status} />
-          </button></li>)}
-        </ul>
-      </section>
-      <section className="panel detail" aria-live="polite">
-        {!selection && <p className="empty">Select a case to review its evidence.</p>}
-        {selection && (!detail || detail.id !== selection) && !error && <p className="empty">Loading case…</p>}
-        {detail && detail.id === selection && <>
-          <div className="panel-heading"><h2>{caseName(detail)}</h2><Badge status={detail.status} /></div>
-          <div className="detail-body">
-            {detail.source && <p className="source-note">
-              {detail.source.via === "admin_graphql" ? "Shopify Admin GraphQL" : "Signed Shopify webhook"}
-              {" · "}{detail.source.shop}
-            </p>}
-            {detail.incident_ref && <section className="affected">
-              <h3>Affected orders ({detail.affected_order_count})</h3>
-              <ul>{detail.affected_orders.map((order) => <li key={order}>{order}</li>)}</ul>
-            </section>}
-            <h3>Agent findings</h3>
-            <ol className="timeline">{detail.findings.map((finding) => <li key={finding.agent}>
-              <strong>{finding.agent}</strong><p>{finding.summary}</p>
-            </li>)}</ol>
-            {detail.status === "awaiting_approval" && <section className="review">
-              <h3>Proposed action</h3>
-              <p>{detail.incident_ref
-                ? "Create one simulated operations ticket for this service incident."
-                : "Create a simulated operations ticket for this order."}</p>
-              <label>Decision note <textarea value={reason} maxLength={500} rows={2} onChange={(event) => setReason(event.target.value)} /></label>
-              <div className="review-actions">
-                <button disabled={busy} onClick={() => decide("reject")}>Reject</button>
-                <button className="primary" disabled={busy} onClick={() => decide("approve")}>Approve ticket</button>
-              </div>
-            </section>}
-            {detail.review && <section className="review"><h3>Review record</h3>
-              <p>{detail.review.decision === "approve" ? "Approved" : "Rejected"} by {detail.review.reviewer}.</p>
-              {detail.review.reason && <p>{detail.review.reason}</p>}
-              {detail.ticket && <p className="ticket">{detail.ticket.id}</p>}
-            </section>}
-          </div>
-        </>}
-      </section>
+    </header>
+
+    <div className="city-context">
+      <button type="button" className="hud-button" onClick={() => openPanel({ type: "queue" })}>
+        Case queue <span className="hud-count">{cases.length}</span>
+      </button>
+      {selected && <button type="button" className="hud-button selected-case"
+        onClick={() => openPanel({ type: "case" })}><strong>{caseLabel}</strong><Badge status={selected.status} /></button>}
     </div>
+
+    {error && <div className="city-error" role="alert"><span>{error}</span>
+      <button type="button" className="hud-button" onClick={() => {
+        setError(""); reloadList(revision => revision + 1);
+      }}>Dismiss</button>
+    </div>}
+
+    {panel && <aside className="city-drawer" aria-labelledby="inspector-title">
+      <div className="drawer-header">
+        <h2 id="inspector-title">{panelTitle}</h2>
+        <button className="hud-button" type="button" ref={closeButton} aria-label="Close inspector"
+          onClick={() => setPanel(null)}>Close</button>
+      </div>
+      <div className="drawer-body">
+        {panel.type === "operations" && (isShopify
+          ? <form className="drawer-form" onSubmit={(event) => {
+            event.preventDefault();
+            if (/^[1-9][0-9]{0,19}$/.test(shopifyOrder)) {
+              void submit(store => api(store, `/shopify/orders/${shopifyOrder}/inspect`, {}), true);
+            }
+          }}>
+            <label>Numeric Shopify order ID
+              <input value={shopifyOrder} inputMode="numeric" pattern="[1-9][0-9]{0,19}"
+                required disabled={busy} onChange={event => setShopifyOrder(event.target.value)} />
+            </label>
+            <button className="hud-button hud-highlight" disabled={busy}>Inspect order</button>
+          </form>
+          : <form className="drawer-form" onSubmit={event => { event.preventDefault(); void simulate(); }}>
+            <label>Scenario <select value={scenario} disabled={busy} onChange={event => setScenario(event.target.value as Scenario)}>
+              {Object.entries(scenarios).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select></label>
+            <button className="hud-button hud-highlight" disabled={busy}>{busy ? "Dispatching…" : "Dispatch case"}</button>
+          </form>)}
+
+        {panel.type === "queue" && <div className="queue">
+          {loading && <p>Loading cases…</p>}
+          {!loading && !cases.length && <p>No cases to review.</p>}
+          <ul>{cases.map(row => <li key={row.id}><button type="button" aria-pressed={row.id === selection}
+            onClick={() => { setReason(""); setAutoReplay(undefined); setSelection(row.id); setPanel(null); }}>
+            <span><strong>{caseName(row)}</strong><small>{row.shopify_order_id ? "Shopify evidence"
+              : row.incident_ref ? `${row.affected_order_count} affected orders` : scenarios[row.scenario]}</small></span>
+            <Badge status={row.status} />
+          </button></li>)}</ul>
+        </div>}
+
+        {panel.type === "station" && !showCase && <div className="inspector-content">
+          <p>{observations[panel.id] ?? "No finding is recorded for this station."}</p>
+          {!!stationHistory.length && <section className="station-history">
+            <h3>Recorded handoffs</h3>
+            {stationHistory.map(work => <button type="button" className="hud-button"
+              key={`${work.title}-${work.from}-${work.to}`} onClick={() => setPanel({ type: "workload", work })}>
+              {work.title} · {stations[work.from === panel.id ? work.to : work.from].name}
+            </button>)}
+          </section>}
+          {selected && <button type="button" className="hud-button" onClick={() => setPanel({ type: "case" })}>View full case</button>}
+        </div>}
+
+        {panel.type === "workload" && <div className="inspector-content">
+          <p>{panel.work.description}</p>
+          <dl className="workload-data">
+            <dt>From</dt><dd>{stations[panel.work.from].name}</dd>
+            <dt>To</dt><dd>{stations[panel.work.to].name}</dd>
+            <dt>Case</dt><dd>{panel.work.source}</dd>
+            <dt>Recorded</dt><dd>{panel.work.at}</dd>
+          </dl>
+          {observations[panel.work.from] && <p className="workload-evidence">{observations[panel.work.from]}</p>}
+          {selected && <button type="button" className="hud-button" onClick={() => setPanel({ type: "case" })}>View full case</button>}
+        </div>}
+
+        {showCase && (!selected ? <p>{selection ? "Loading case…" : "Select a case from the queue."}</p> : <div className="inspector-content">
+          <div className="case-summary"><strong>{caseLabel}</strong><Badge status={selected.status} /></div>
+          {selected.source && <p>{selected.source.via === "admin_graphql" ? "Shopify Admin GraphQL" : "Signed Shopify webhook"} · {selected.source.shop}</p>}
+          {selected.incident_ref && <section>
+            <h3>Affected orders ({selected.affected_order_count})</h3>
+            <ul className="affected-orders">{selected.affected_orders.map(order => <li key={order}>{order}</li>)}</ul>
+          </section>}
+          {panel.type === "case" && <section>
+            <h3>Agent findings</h3>
+            <ul className="drawer-findings">{selected.findings.map(finding => <li key={finding.agent}>
+              <strong>{finding.agent}</strong><p>{finding.summary}</p>
+            </li>)}</ul>
+          </section>}
+          {selected.status === "awaiting_approval" && <section className="review">
+            <h3>Proposed action</h3>
+            <p>{selected.incident_ref ? "Create one simulated ticket for the incident." : "Create a simulated ticket for this order."}</p>
+            <label>Decision note <textarea value={reason} maxLength={500} rows={2} onChange={event => setReason(event.target.value)} /></label>
+            <div className="review-actions">
+              <button type="button" className="hud-button" disabled={busy} onClick={() => decide("reject")}>Reject</button>
+              <button type="button" className="hud-button hud-highlight" disabled={busy} onClick={() => decide("approve")}>Approve ticket</button>
+            </div>
+          </section>}
+          {selected.review && <section className="review">
+            <h3>Review record</h3>
+            <p>{selected.review.decision === "approve" ? "Approved" : "Rejected"} by {selected.review.reviewer}.</p>
+            {selected.review.reason && <p>{selected.review.reason}</p>}
+            {selected.ticket && <p className="ticket">{selected.ticket.id}</p>}
+          </section>}
+        </div>)}
+      </div>
+    </aside>}
   </main>;
 }
