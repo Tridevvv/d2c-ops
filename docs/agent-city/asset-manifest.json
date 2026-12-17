@@ -1,0 +1,25 @@
+{
+  "assets": [
+    {
+      "path": "apps/dashboard/public/brand/d2c-mark.png",
+      "sha256": "5774e51cc0534417d5171d4642788aaa12fd7b1662fb29f6faf019b4d4b8176b",
+      "source": "Existing D2C Ops brand asset",
+      "license": "Existing project artwork; provenance review pending",
+      "review": "legacy"
+    },
+    {
+      "path": "apps/dashboard/public/city/district.webp",
+      "sha256": "593c989be13298b513d49ce2faff22b686f5a271abf2d476fc97a004abbc7153",
+      "source": "Existing D2C Ops fallback city asset",
+      "license": "Provenance review pending",
+      "review": "legacy"
+    },
+    {
+      "path": "apps/dashboard/public/city/stations.webp",
+      "sha256": "5878f37576a57f33d3f973348988f933c8cb0fb940443d5d31024839cf18231f",
+      "source": "Existing D2C Ops fallback city asset",
+      "license": "Provenance review pending",
+      "review": "legacy"
+    }
+  ]
+}
