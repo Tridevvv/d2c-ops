@@ -346,7 +346,7 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
     @app.get("/runtime")
     def runtime_status(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
         runtime = request.app.state.runtime
-        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, bool(runtime.web.targets.get(actor.tenant)))
+        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, runtime.web.configured(actor.tenant))
         snapshot["web"] = runtime.web.snapshot(actor.tenant)
         return snapshot
 
@@ -356,7 +356,7 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
         if not runtime.enabled:
             raise HTTPException(409, "The agent runtime is disabled.")
         runtime.queue.retry(actor.tenant, task_id)
-        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, bool(runtime.web.targets.get(actor.tenant)))
+        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, runtime.web.configured(actor.tenant))
         snapshot["web"] = runtime.web.snapshot(actor.tenant)
         return snapshot
 

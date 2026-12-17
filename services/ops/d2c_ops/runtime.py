@@ -10,6 +10,7 @@ from .customer_support import DraftUnavailable, draft_reply
 from .shopify import ShopifyError, evidence_ref
 from .storage import Conflict, MissingCase
 from .web_monitor import WebMonitor, load_targets
+from .storefront_journey import load_journeys
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +254,7 @@ class AgentRuntime:
         self.shopify = shopify
         self.enabled = enabled
         self.queue = TaskQueue(triage.storage)
-        self.web = WebMonitor(triage.storage, load_targets(TENANTS))
+        self.web = WebMonitor(triage.storage, load_targets(TENANTS), load_journeys(TENANTS))
         self.stop_event = Event()
         self.poll_interval = poll_interval
         self.threads = []
@@ -282,7 +283,7 @@ class AgentRuntime:
             if self.scheduled_buckets.get(agent) == bucket:
                 continue
             for tenant in tenants:
-                if agent == "web" and not self.web.targets.get(tenant):
+                if agent == "web" and not self.web.configured(tenant):
                     continue
                 kind = f"{agent}_scan"
                 if not self.queue.has_pending(tenant, kind):
@@ -333,7 +334,7 @@ class AgentRuntime:
                 if incident["recovered_at"] is None:
                     self.queue.enqueue(tenant, f"web-incident:{incident['id']}", "supervisor",
                                        "web_incident_review", {"incident_id": incident["id"]}, "web")
-            return f"Checked {snapshot['configured']} storefront endpoints."
+            return f"Checked {snapshot['configured']} storefront endpoints" + (" and a staging browser journey." if snapshot["journey_configured"] else ".")
         if kind == "web_incident_review":
             self.queue.enqueue(tenant, f"web-backend:{task['payload']['incident_id']}", "backend",
                                "backend_scan", parent="supervisor")

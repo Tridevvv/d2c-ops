@@ -26,10 +26,13 @@ jobs:
       - name: Verify Agent City source assets
         run: python scripts/check_agent_city_assets.py
       - run: python -m pip install -r requirements.lock
+      - name: Install Chromium for synthetic browser tests
+        run: python -m playwright install --with-deps chromium --only-shell
       - name: Run API and workflow tests
         run: python -m unittest discover -s tests -v
         env:
           PYTHONPATH: services/ops
+          D2C_REQUIRE_BROWSER_TESTS: "1"
 
   dashboard:
     name: Dashboard build
