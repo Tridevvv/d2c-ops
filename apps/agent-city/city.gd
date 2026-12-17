@@ -7,9 +7,11 @@ const DISTRICTS = {
 	"backend": {"position": Vector3(-13, 0, 20), "height": 14.0, "color": "#82b2ff"},
 	"order": {"position": Vector3(15, 0, -10), "height": 8.0, "color": "#ffc186"},
 	"support": {"position": Vector3(6, 0, 16), "height": 11.0, "color": "#72d8ff"},
+	"web": {"position": Vector3(29, 0, -27), "height": 12.0, "color": "#d5a0ff"},
 	"operator": {"position": Vector3(31, 0, 17), "height": 10.0, "color": "#e8a1df"},
 }
 const ROUTES = [
+	["supervisor", "web"], ["web", "supervisor"],
 	["supervisor", "shopify"], ["supervisor", "backend"], ["shopify", "order"],
 	["backend", "order"], ["order", "operator"], ["shopify", "support"],
 	["support", "operator"], ["support", "supervisor"], ["supervisor", "order"], ["order", "support"],
@@ -251,6 +253,12 @@ func build_district(id: String) -> void:
 			geometry.box(station, accent, Vector3(2.1, 0.13, 0.14), Vector3(bay * 2.8, 4.28, 2.58))
 			geometry.box(station, warm, Vector3(0.7, 0.6, 0.7), Vector3(bay * 2.8, 1.05, 3.5))
 		geometry.box(station, base, Vector3(8.1, 0.25, 1.35), Vector3(0, 0.84, 3.25))
+	elif id == "web":
+		geometry.box(station, glass, Vector3(8.0, 9.0, 6.5), Vector3(0, 5.2, -0.25))
+		for level in range(2, 10):
+			geometry.box(station, accent, Vector3(7.8, 0.15, 0.2), Vector3(0, level, 3.05))
+		geometry.box(station, frame, Vector3(8.5, 0.5, 7.0), Vector3(0, 9.9, -0.25))
+		geometry.box(station, accent, Vector3(4.5, 2.3, 0.35), Vector3(0, 11.1, 0))
 	elif id == "support":
 		geometry.box(station, glass, Vector3(7.7, 7.9, 6.0), Vector3(0, 4.65, -0.3))
 		for floor_index in range(2, 8):

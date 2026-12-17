@@ -39,6 +39,7 @@ sessions for a changed password cease to authenticate.
 | Request handling | Bounded request bodies, sanitized validation errors, no-store API responses, security headers, disabled API docs in secure mode |
 | Audit | Login outcomes and authenticated mutation attempts record actor, authorized tenant, route template, timestamp and response status; approvals retain their existing durable case review records |
 | Agent tools | Shopify connector is read-only and validates its scopes; model inputs contain generalized fulfillment facts; customer reply sending remains manual after approval |
+| Storefront monitor | Deployment-only HTTPS targets, validated public DNS addresses, pinned connection address with TLS hostname verification, no redirects, response body or credential capture, tenant-scoped history and operator-only acknowledgement |
 | Supply chain | Locked dependencies, CI Python advisory scan and JavaScript high/critical advisory gate |
 
 The dashboard's **Security** panel exposes store-scoped security events to
