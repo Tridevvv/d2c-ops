@@ -19,10 +19,11 @@ export type Activity = { sequence: number; node: string; recorded_at: string };
 type Point = { x: number; y: number };
 
 export const stations = {
-  supervisor: { name: "Supervisor", building: "spire", wide: { x: 18, y: 44 }, compact: { x: 50, y: 28 }, color: "#6affed" },
-  shopify: { name: "Shopify Agent", building: "market", wide: { x: 43, y: 30 }, compact: { x: 24, y: 51 }, color: "#a5f6a5" },
-  backend: { name: "Backend Monitoring", building: "datacenter", wide: { x: 42, y: 73 }, compact: { x: 76, y: 51 }, color: "#a8bdff" },
-  order: { name: "Order Management", building: "terminal", wide: { x: 66, y: 50 }, compact: { x: 26, y: 78 }, color: "#ffbf7c" },
+  supervisor: { name: "Supervisor", building: "spire", wide: { x: 18, y: 44 }, compact: { x: 24, y: 32 }, color: "#6affed" },
+  shopify: { name: "Shopify Agent", building: "market", wide: { x: 43, y: 30 }, compact: { x: 76, y: 32 }, color: "#a5f6a5" },
+  backend: { name: "Backend Monitoring", building: "datacenter", wide: { x: 42, y: 73 }, compact: { x: 24, y: 54 }, color: "#a8bdff" },
+  order: { name: "Order Management", building: "terminal", wide: { x: 66, y: 50 }, compact: { x: 76, y: 54 }, color: "#ffbf7c" },
+  support: { name: "Customer Support", building: "support", wide: { x: 62, y: 76 }, compact: { x: 24, y: 78 }, color: "#72d8ff" },
   operator: { name: "Human Review", building: "hall", wide: { x: 86, y: 72 }, compact: { x: 75, y: 78 }, color: "#ffacdf" },
 } as const;
 
@@ -44,12 +45,16 @@ const steps: Record<string, { title: string; description: string; routes: Route[
   order_management: { title: "Case classification", description: "Order Management classified the case from the available evidence.", routes: [["order", "order"]] },
   approval_requested: { title: "Approval request", description: "Order Management sent the eligible proposal to Human Review.", routes: [["order", "operator"]] },
   review: { title: "Operator decision", description: "The recorded human decision returned to the workflow.", routes: [["operator", "order"]] },
+  support_intake: { title: "Customer inquiry", description: "Customer Support classified the inquiry using recorded Shopify evidence.", routes: [["shopify", "support"]] },
+  support_draft: { title: "Reply approval request", description: "Customer Support submitted a draft for human approval.", routes: [["support", "operator"]] },
+  support_review: { title: "Reply decision", description: "Human Review returned the recorded reply decision.", routes: [["operator", "support"]] },
+  support_escalation: { title: "Supervisor escalation", description: "Customer Support referred the inquiry to the Supervisor for manual handling.", routes: [["support", "supervisor"]] },
   ticket: { title: "Ticket receipt", description: "The workflow recorded the approved ticket.", routes: [["order", "operator"]] },
 };
 
 const roads: Route[] = [
   ["supervisor", "shopify"], ["supervisor", "backend"], ["shopify", "order"],
-  ["backend", "order"], ["order", "operator"],
+  ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"],
 ];
 
 const compactQuery = "(max-width: 700px)";

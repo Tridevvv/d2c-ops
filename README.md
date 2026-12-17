@@ -49,7 +49,7 @@ The production architecture calls for PostgreSQL, managed authentication, a sepa
 
 The city fills the dashboard viewport. Run a simulation or select an existing case using **Case queue**. Hover over a building or courier for a summary. Click, tap, or use the keyboard to inspect evidence, recorded handoffs, or workload details. Use the **Human Review** building to approve or reject a pending ticket. The inspector closes with **Close** or Escape.
 
-The four agent buildings and the Human Review hall represent the workflow's recorded participants. The couriers replay persisted node completions and approval events for the selected case. Hovering or focusing a courier pauses its handoff. **Replay handoffs** starts playback again. Cases created before activity collection have no historical trace to replay.
+The five agent buildings and the Human Review hall represent the workflow's recorded participants. The couriers replay persisted node completions and approval events for the selected case. Hovering or focusing a courier pauses its handoff. **Replay handoffs** starts playback again. Cases created before activity collection have no historical trace to replay.
 
 Drag the WebGL city to orbit, scroll or pinch to zoom, and use **Reset view** to return to the default angle. **Theme** changes the world palette and controls and saves the choice in this browser. The interactive map remains available when WebGL initialization fails or the rendering context is lost.
 
@@ -82,7 +82,7 @@ The loopback-only `POST /shopify/fulfillment-webhook` handler also accepts signe
 ## Customer Support Agent
 
 Select **Shopify dev store**, open a case with recorded Shopify evidence, and
-choose **Draft customer reply** in the case inspector. The draft uses the recorded
+choose **Process customer inquiry** in the case inspector or Customer Support building. Enter an optional inquiry to classify it locally. An empty inquiry defaults to order status. Refunds, cancellations, delivery problems and other inquiries are escalated to the Supervisor for manual handling. The raw inquiry is neither persisted nor sent to a model. The draft uses the recorded
 fulfillment status. Review the text and choose **Approve reply** or **Reject reply**.
 SQLite records the exact draft and operator decision across restarts. The
 fulfillment case retains its original outcome, including manual investigation
@@ -112,4 +112,4 @@ Remove-Variable supportKey
 
 Restart FastAPI before drafting a new case. Only a generalized fulfillment fact
 is sent to the model. Customer names, order IDs, store domains, and addresses
-are excluded. Each case supports one persisted draft and decision.
+are excluded. Each case supports one persisted inquiry and, for order status, one draft and decision. The city replays recorded Shopify-to-support, support-to-review, review-to-support, and support-to-Supervisor handoffs. Existing drafts receive reconstructed handoffs at database upgrade time.

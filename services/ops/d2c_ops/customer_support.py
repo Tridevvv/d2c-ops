@@ -1,6 +1,7 @@
 """Draft customer replies using only recorded fulfillment evidence."""
 
 import os
+import re
 
 import httpx
 
@@ -9,6 +10,22 @@ from .storage import Conflict
 
 class DraftUnavailable(Exception):
     pass
+
+
+def classify_inquiry(message: str) -> str:
+    """Route only clearly identified order-status requests to drafting."""
+    if not message.strip():
+        return "order_status"
+    categories = (
+        ("refund_return", r"\b(refund|return|exchange|money back)\w*\b"),
+        ("cancellation", r"\b(cancel|cancellation)\w*\b"),
+        ("delivery_problem", r"\b(damaged|broken|missing|lost|wrong|stolen|never arrived|not received|not delivered)\b"),
+        ("order_status", r"\b(status|tracking|track|shipped|shipping|where is|when will|dispatch|fulfill)\w*\b"),
+    )
+    for category, pattern in categories:
+        if re.search(pattern, message, re.IGNORECASE):
+            return category
+    return "other"
 
 
 def draft_reply(case: dict) -> tuple[str, str]:

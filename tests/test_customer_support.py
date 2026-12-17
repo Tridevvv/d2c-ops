@@ -8,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from d2c_ops.api import create_app
-from d2c_ops.customer_support import DraftUnavailable, draft_reply
+from d2c_ops.customer_support import DraftUnavailable, classify_inquiry, draft_reply
 
 OPERATOR = {"Authorization": "Bearer shopify-dev-operator-demo"}
 OTHER_STORE = {"Authorization": "Bearer northstar-operator-demo"}
@@ -42,6 +42,8 @@ class CustomerSupportTest(unittest.TestCase):
                 self.assertEqual(result.json()["status"], "manual_review")
                 self.assertIsNone(result.json()["ticket"])
                 self.assertEqual(result.json()["support_reply"]["decision"], "approve")
+                self.assertEqual([event["node"] for event in result.json()["activity"] if event["node"].startswith("support_")],
+                                 ["support_intake", "support_draft", "support_review"])
                 self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json=approval).status_code, 200)
                 self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json={
                     **approval, "decision": "reject",
@@ -79,3 +81,58 @@ class CustomerSupportTest(unittest.TestCase):
                 json={"error": {"message": "private upstream detail"}})
             with self.assertRaisesRegex(DraftUnavailable, "HTTP 429"):
                 draft_reply({"source": EVIDENCE, "status": "manual_review"})
+
+
+    def test_complex_inquiries_escalate_without_calling_model(self):
+        examples = {
+            "Where is my order?": "order_status",
+            "My package never arrived": "delivery_problem",
+            "Can I track my refund?": "refund_return",
+            "Please cancel it": "cancellation",
+            "Can you change my address?": "other",
+        }
+        for message, category in examples.items():
+            self.assertEqual(classify_inquiry(message), category)
+        with tempfile.TemporaryDirectory() as directory, patch("d2c_ops.api.draft_reply") as generate:
+            path = Path(directory)
+            with TestClient(create_app(path)) as client:
+                case = client.app.state.triage.ingest_shopify(EVIDENCE)
+                url = f"/cases/{case['id']}/support/draft"
+                message = "Can I get a refund? My email is private@example.test"
+                response = client.post(url, headers=OPERATOR, json={"message": message})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual(result["support_inquiry"]["category"], "refund_return")
+                self.assertIsNone(result["support_reply"])
+                self.assertNotIn("private@example.test", response.text)
+                self.assertEqual([event["node"] for event in result["activity"] if event["node"].startswith("support_")],
+                                 ["support_intake", "support_escalation"])
+                self.assertEqual(client.post(url, headers=OPERATOR, json={"message": message}).json(), result)
+                generate.assert_not_called()
+            with TestClient(create_app(path)) as client:
+                saved = client.get(f"/cases/{case['id']}", headers=OPERATOR).json()
+                self.assertEqual(saved["support_inquiry"]["category"], "refund_return")
+                self.assertEqual(saved["activity"], result["activity"])
+
+    def test_existing_approved_reply_backfills_city_handoffs(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "D2C_SUPPORT_PROVIDER": "openai", "D2C_SUPPORT_OPENAI_API_KEY": "", "D2C_SUPPORT_MODEL": "",
+        }):
+            path = Path(directory)
+            with TestClient(create_app(path)) as client:
+                triage = client.app.state.triage
+                case = triage.ingest_shopify(EVIDENCE)
+                url = f"/cases/{case['id']}/support"
+                draft = client.post(f"{url}/draft", headers=OPERATOR).json()["support_reply"]
+                client.post(f"{url}/decision", headers=OPERATOR, json={
+                    "decision": "approve", "digest": draft["digest"],
+                })
+                with triage.storage.connection() as db:
+                    db.execute("DELETE FROM support_inquiries")
+                    db.execute("DELETE FROM case_activity WHERE node LIKE 'support_%'")
+            with TestClient(create_app(path)) as client:
+                saved = client.get(f"/cases/{case['id']}", headers=OPERATOR).json()
+                self.assertEqual(saved["support_reply"]["decision"], "approve")
+                self.assertEqual(saved["support_inquiry"]["category"], "order_status")
+                self.assertEqual([event["node"] for event in saved["activity"] if event["node"].startswith("support_")],
+                                 ["support_intake", "support_draft", "support_review"])

@@ -44,11 +44,20 @@ type Detail = CaseRow & {
   proposal: { digest: string; category: string } | null;
   review: { reviewer: string; decision: string; reason: string; decided_at: string } | null;
   ticket: { id: string } | null;
+  support_inquiry: { category: keyof typeof supportCategories } | null;
   support_reply: {
     reply: string; generator: "template" | "model"; digest: string;
     reviewer: string | null; decision: "approve" | "reject" | null; decided_at: string | null;
   } | null;
 };
+
+const supportCategories = {
+  order_status: "Order status",
+  refund_return: "Refund or return",
+  cancellation: "Cancellation",
+  delivery_problem: "Delivery problem",
+  other: "Other inquiry",
+} as const;
 
 class ApiError extends Error {}
 
@@ -111,6 +120,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
   const [selection, setSelection] = useState<string>();
   const [detail, setDetail] = useState<Detail>();
   const [reason, setReason] = useState("");
+  const [inquiry, setInquiry] = useState({ caseId: "", message: "" });
   const [scenario, setScenario] = useState<Scenario>("outage");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -246,7 +256,21 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
   for (const [station, agent] of Object.entries(findingsByStation)) {
     observations[station as Station] = selected?.findings.find(finding => finding.agent === agent)?.summary;
   }
-  if (selected) observations.operator = selected.ticket ? `Ticket ${selected.ticket.id} recorded.` : statuses[selected.status];
+  if (selected) {
+    observations.operator = selected.ticket ? `Ticket ${selected.ticket.id} recorded.` : statuses[selected.status];
+    if (selected.support_inquiry) {
+      const category = supportCategories[selected.support_inquiry.category];
+      observations.support = selected.support_inquiry.category !== "order_status"
+        ? `${category} escalated to Supervisor.`
+        : selected.support_reply?.decision
+          ? `${category} reply ${selected.support_reply.decision === "approve" ? "approved" : "rejected"}.`
+          : selected.support_reply ? `${category} reply awaiting approval.` : `${category} inquiry classified.`;
+      if (selected.support_inquiry.category !== "order_status") {
+        observations.supervisor = `${observations.supervisor ?? ""} Customer Support escalated a ${category.toLowerCase()} inquiry for manual handling.`;
+      }
+      if (selected.support_reply) observations.operator = observations.support;
+    }
+  }
 
   const caseLabel = selected ? caseName(selected) : undefined;
   const panelTitle = panel?.type === "station" ? stations[panel.id].name
@@ -254,7 +278,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
     : panel?.type === "queue" ? "Case queue"
     : panel?.type === "operations" ? isShopify ? "Inspect Shopify order" : "Dispatch simulation"
     : caseLabel ?? "Case details";
-  const showCase = panel?.type === "case" || (panel?.type === "station" && panel.id === "operator");
+  const showCase = panel?.type === "case" || (panel?.type === "station" && (panel.id === "operator" || panel.id === "support"));
   const stationHistory = panel?.type === "station" && selected
     ? stationWorkloads(panel.id, selected.activity, caseName(selected)) : [];
 
@@ -387,9 +411,13 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
               <dt>Store</dt><dd>{selected.source.shop}</dd>
             </dl>
           </section>}
+          {panel.type === "station" && panel.id === "support" && !selected.source && <p>Select a Shopify case to process customer inquiries.</p>}
           {selected.source && <section className="review">
             <h3>Customer Support Agent</h3>
-            {selected.support_reply ? <>
+            {selected.support_inquiry && <p>Inquiry: {supportCategories[selected.support_inquiry.category]}</p>}
+            {selected.support_inquiry && selected.support_inquiry.category !== "order_status" ? <p>
+              Escalated to Supervisor for manual handling.
+            </p> : selected.support_reply ? <>
               <p>{selected.support_reply.generator === "model" ? "AI-generated draft" : "Evidence-based draft"}</p>
               <p style={{ whiteSpace: "pre-wrap" }}>{selected.support_reply.reply}</p>
               {selected.support_reply.decision ? <p>
@@ -402,10 +430,27 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
                   }))}>{decision === "approve" ? "Approve reply" : "Reject reply"}</button>)}
               </div>}
               <p>Approval records your review. Sending is manual.</p>
-            </> : <button type="button" className="hud-button hud-highlight" disabled={busy || selected.status === "processing"}
-              onClick={() => void submit(store => api(store, `/cases/${selected.id}/support/draft`, {}))}>
-              {busy ? "Working…" : "Draft customer reply"}
-            </button>}
+            </> : <>
+              {!selected.support_inquiry && <label>Customer inquiry (optional)
+                <textarea rows={3} maxLength={1000}
+                  placeholder="Where is my order?"
+                  value={inquiry.caseId === selected.id ? inquiry.message : ""}
+                  onChange={event => setInquiry({ caseId: selected.id, message: event.target.value })} />
+              </label>}
+              <button type="button" className="hud-button hud-highlight" disabled={busy || selected.status === "processing"}
+                onClick={() => void submit(store => api(store, `/cases/${selected.id}/support/draft`, {
+                  message: inquiry.caseId === selected.id ? inquiry.message : "",
+                }))}>
+                {busy ? "Working…" : "Process customer inquiry"}
+              </button>
+            </>}
+            {panel.type === "station" && panel.id === "support" && !!stationHistory.length && <div className="station-history">
+              <h3>Recorded handoffs</h3>
+              {stationHistory.map(work => <button type="button" className="hud-button"
+                key={`${work.title}-${work.from}-${work.to}`} onClick={() => setPanel({ type: "workload", work })}>
+                {work.title} · {stations[work.from === "support" ? work.to : work.from].name}
+              </button>)}
+            </div>}
           </section>}
           {selected.incident_ref && <section>
             <h3>Affected orders ({selected.affected_order_count})</h3>
