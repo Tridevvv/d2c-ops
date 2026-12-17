@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .storage import MissingCase
+from .storefront_journey import run_journey
 
 KINDS = {"home", "product", "cart", "checkout", "api", "link"}
 IDENTIFIER = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
@@ -106,29 +107,54 @@ def probe(target):
 
 
 class WebMonitor:
-    def __init__(self, storage, targets):
+    def __init__(self, storage, targets, journeys=None):
         self.storage = storage
         self.targets = targets
+        self.journeys = journeys or {}
         with storage.connection() as db:
             db.executescript(SCHEMA)
 
+    def configured(self, tenant):
+        return bool(self.targets.get(tenant) or tenant in self.journeys)
+
+    def recorded(self, tenant, task_id, target):
+        with self.storage.connection() as db:
+            return db.execute(
+                "SELECT 1 FROM web_checks WHERE tenant=? AND task_id=? AND target=?",
+                (tenant, task_id, target),
+            ).fetchone() is not None
+
+    def record(self, db, tenant, task_id, target, kind, observation):
+        result, status, latency = observation
+        now = time()
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO web_checks VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_id, tenant, target, kind, result, status, latency, now),
+        )
+        if not inserted.rowcount:
+            return
+        if result == "healthy":
+            db.execute("UPDATE web_incidents SET recovered_at=? WHERE tenant=? AND target=? AND recovered_at IS NULL",
+                       (now, tenant, target))
+        elif result != "skipped":
+            db.execute("INSERT OR IGNORE INTO web_incidents (id,tenant,target,kind,result,opened_at) VALUES (?,?,?,?,?,?)",
+                       (str(uuid4()), tenant, target, kind, result, now))
+
     def scan(self, tenant, task_id):
         for target in self.targets.get(tenant, []):
-            with self.storage.connection() as db:
-                if db.execute("SELECT 1 FROM web_checks WHERE task_id=? AND target=?", (task_id, target["id"])).fetchone():
-                    continue
-            result, status, latency = probe(target)
-            now = time()
+            if self.recorded(tenant, task_id, target["id"]):
+                continue
+            observation = probe(target)
             with self.storage.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute("INSERT INTO web_checks VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                           (task_id, tenant, target["id"], target["kind"], result, status, latency, now))
-                if result == "healthy":
-                    db.execute("UPDATE web_incidents SET recovered_at=? WHERE tenant=? AND target=? AND recovered_at IS NULL",
-                               (now, tenant, target["id"]))
-                else:
-                    db.execute("INSERT OR IGNORE INTO web_incidents (id,tenant,target,kind,result,opened_at) VALUES (?,?,?,?,?,?)",
-                               (str(uuid4()), tenant, target["id"], target["kind"], result, now))
+                self.record(db, tenant, task_id, target["id"], target["kind"], observation)
+        if tenant in self.journeys and not self.recorded(tenant, task_id, "journey:home"):
+            observations = run_journey(self.journeys[tenant])
+            # Persist all five observations atomically so a restarted task cannot replay a completed cart.
+            with self.storage.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                for step, observation in observations.items():
+                    self.record(db, tenant, task_id, f"journey:{step}", "browser", observation)
         return self.snapshot(tenant)
 
     def snapshot(self, tenant):
@@ -138,7 +164,8 @@ class WebMonitor:
                 (tenant,))]
             incidents = [dict(row) for row in db.execute(
                 "SELECT * FROM web_incidents WHERE tenant=? ORDER BY recovered_at IS NOT NULL, opened_at DESC LIMIT 60", (tenant,))]
-        return {"configured": len(self.targets.get(tenant, [])), "checks": checks, "incidents": incidents}
+        return {"configured": len(self.targets.get(tenant, [])), "journey_configured": tenant in self.journeys,
+                "checks": checks, "incidents": incidents}
 
     def acknowledge(self, tenant, incident_id, actor):
         with self.storage.connection() as db:

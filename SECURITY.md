@@ -85,3 +85,17 @@ hosted configuration. Public deployment is a separate, uncompleted milestone.
 
 - [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet)
 - [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet)
+
+### Staging browser checks
+
+Browser journeys are opt-in via deployment configuration and require a staging
+authorization flag. The browser uses a blank context, Chromium sandbox, blocked
+service workers and WebSockets, a deny-by-default direct network proxy and a
+same-origin request gate. The gate resolves and connects through the public-IP
+TLS transport, bounds response and cart-request bodies, checks request count and
+elapsed time, and permits only one explicitly configured cart-add POST after the
+add action begins. It denies payment and order POSTs, cross-origin requests and
+query-string URLs. Only fixed observations are persisted. Browser fixtures use a
+mock transport and can run without a browser sandbox in CI; runtime browser
+launch requires the sandbox. Deploy the browser worker in a restricted network
+environment and retain host egress controls as defense in depth.

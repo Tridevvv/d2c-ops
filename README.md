@@ -219,3 +219,50 @@ them. Deployment configuration is the only source of destinations; DNS results m
 all be public, the connection uses a validated address and TLS verifies the original
 hostname. Response bodies, URLs and credentials are excluded from persisted check history.
 Re-export the Godot city to see the new district.
+
+### Browser storefront journeys (staging only)
+
+Install Chromium once in the backend environment:
+
+```powershell
+.\.venv\Scripts\python.exe -m playwright install chromium --only-shell
+```
+
+Use a public HTTPS staging or development storefront that you own and have
+authorized for synthetic cart activity. The following configuration is an example;
+replace the origin and CSS selectors with the staging theme's actual values.
+The example origin is a placeholder, and production storefronts should use the
+read-only HTTP monitor above.
+
+```powershell
+$env:D2C_WEB_JOURNEYS = '{"shopify-dev":{"origin":"https://staging.example.com","staging":true,"product_link":"a[href^=\"/products/\"]","add_to_cart":"button[name=add]","cart_confirmation":"#cart-added","checkout_link":"a[href=\"/checkout\"]","checkout_confirmation":"#checkout-ready","cart_post_path":"/cart/add"}}'
+```
+
+A browser run opens the homepage, discovers up to five distinct storefront content
+links, opens a product, tests one synthetic cart addition, waits for its confirmation,
+and opens the same-origin checkout page to confirm its visibility. Only one variant with quantity one is allowed, using a URL-encoded form or single-item JSON request. The cart confirmation
+selector must be hidden before the add and visible after it. Use a controlled theme
+with a same-origin checkout link and a cart confirmation element. Checkout requires
+a GET navigation to `/checkout`; hosted external checkout, password-protected stores,
+third-party assets, query-string routes, multipart cart forms and form-based checkout initiation need a
+different integration. The agent never clicks payment or order submission, enters
+customer details, or issues authenticated storefront API mutations.
+
+Every run uses a fresh anonymous browser context. The browser is sandboxed and its
+requests are mediated through the existing public-DNS/TLS transport. The app persists
+only the step label, result, HTTP status and elapsed milliseconds. Dependent steps
+are skipped after an earlier failure. Failed checks create deduplicated incidents and
+subsequent successful checks recover them. Open the Web Application building to see
+both HTTP and browser history. Browser installation or sandbox failures appear as
+`browser_unavailable`.
+
+Run the complete regression suite with the browser installed:
+
+```powershell
+$env:PYTHONPATH = "services/ops"
+$env:D2C_REQUIRE_BROWSER_TESTS = "1"
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Browser regression tests use an in-memory synthetic storefront, so they exercise
+Chromium interactions without contacting a real shop. CI requires the browser suite.
