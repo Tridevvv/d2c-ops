@@ -11,6 +11,7 @@ from .shopify import ShopifyError, evidence_ref
 from .storage import Conflict, MissingCase
 from .web_monitor import WebMonitor, load_targets
 from .storefront_journey import load_journeys
+from .shopify_storefront import load_shopify_journey
 
 logger = logging.getLogger(__name__)
 
@@ -254,7 +255,7 @@ class AgentRuntime:
         self.shopify = shopify
         self.enabled = enabled
         self.queue = TaskQueue(triage.storage)
-        self.web = WebMonitor(triage.storage, load_targets(TENANTS), load_journeys(TENANTS))
+        self.web = WebMonitor(triage.storage, load_targets(TENANTS), load_journeys(TENANTS), load_shopify_journey())
         self.stop_event = Event()
         self.poll_interval = poll_interval
         self.threads = []
@@ -334,7 +335,12 @@ class AgentRuntime:
                 if incident["recovered_at"] is None:
                     self.queue.enqueue(tenant, f"web-incident:{incident['id']}", "supervisor",
                                        "web_incident_review", {"incident_id": incident["id"]}, "web")
-            return f"Checked {snapshot['configured']} storefront endpoints" + (" and a staging browser journey." if snapshot["journey_configured"] else ".")
+            summary = f"Checked {snapshot['configured']} storefront endpoints"
+            if snapshot["journey_configured"]:
+                summary += " and a staging browser journey"
+            if snapshot["shopify_journey_configured"]:
+                summary += " and Shopify QA journey schedule"
+            return summary + "."
         if kind == "web_incident_review":
             self.queue.enqueue(tenant, f"web-backend:{task['payload']['incident_id']}", "backend",
                                "backend_scan", parent="supervisor")

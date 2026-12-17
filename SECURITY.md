@@ -99,3 +99,21 @@ query-string URLs. Only fixed observations are persisted. Browser fixtures use a
 mock transport and can run without a browser sandbox in CI; runtime browser
 launch requires the sandbox. Deploy the browser worker in a restricted network
 environment and retain host egress controls as defense in depth.
+
+### Shopify password-protected QA storefront
+
+The separate Shopify QA integration accepts a deployment-only configuration
+for the development tenant, an exact HTTPS `.myshopify.com` origin, a test
+product handle and numeric variant ID. The storefront password is supplied
+through a separate server environment variable, never in the JSON config or
+the dashboard. It is submitted exclusively to `/password` on that configured
+origin using the TLS/public-IP transport. Fresh scoped cookies remain in
+process memory and are discarded after the run. Rejected authentication is
+cooled down before attempting again.
+
+The only other write is a quantity-one Ajax cart addition after the configured
+variant is confirmed available on a product explicitly labeled `QA Only` and
+the anonymous session cart is confirmed empty. Checkout uses bounded GET
+navigation and allows only same-origin checkout redirects. There is no order or
+payment submission. The response bodies, credential, session cookies, checkout
+tokens, and URLs are excluded from persisted evidence and dashboard payloads.

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from .storage import MissingCase
 from .storefront_journey import run_journey
+from .shopify_storefront import TENANT as SHOPIFY_TENANT, run_shopify_journey
 
 KINDS = {"home", "product", "cart", "checkout", "api", "link"}
 IDENTIFIER = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
@@ -107,15 +108,18 @@ def probe(target):
 
 
 class WebMonitor:
-    def __init__(self, storage, targets, journeys=None):
+    def __init__(self, storage, targets, journeys=None, shopify_journey=None):
         self.storage = storage
         self.targets = targets
         self.journeys = journeys or {}
+        self.shopify_journey = shopify_journey
+        self.shopify_auth_retry_at = 0
         with storage.connection() as db:
             db.executescript(SCHEMA)
 
     def configured(self, tenant):
-        return bool(self.targets.get(tenant) or tenant in self.journeys)
+        return bool(self.targets.get(tenant) or tenant in self.journeys
+                    or (tenant == SHOPIFY_TENANT and self.shopify_journey))
 
     def recorded(self, tenant, task_id, target):
         with self.storage.connection() as db:
@@ -155,6 +159,16 @@ class WebMonitor:
                 db.execute("BEGIN IMMEDIATE")
                 for step, observation in observations.items():
                     self.record(db, tenant, task_id, f"journey:{step}", "browser", observation)
+        if (tenant == SHOPIFY_TENANT and self.shopify_journey
+                and not self.recorded(tenant, task_id, "shopify-journey:access")
+                and time() >= self.shopify_auth_retry_at):
+            observations = run_shopify_journey(self.shopify_journey)
+            with self.storage.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                for step, observation in observations.items():
+                    self.record(db, tenant, task_id, f"shopify-journey:{step}", "shopify_storefront", observation)
+            if observations["access"][0] == "storefront_access_rejected":
+                self.shopify_auth_retry_at = time() + 900
         return self.snapshot(tenant)
 
     def snapshot(self, tenant):
@@ -165,6 +179,7 @@ class WebMonitor:
             incidents = [dict(row) for row in db.execute(
                 "SELECT * FROM web_incidents WHERE tenant=? ORDER BY recovered_at IS NOT NULL, opened_at DESC LIMIT 60", (tenant,))]
         return {"configured": len(self.targets.get(tenant, [])), "journey_configured": tenant in self.journeys,
+                "shopify_journey_configured": tenant == SHOPIFY_TENANT and self.shopify_journey is not None,
                 "checks": checks, "incidents": incidents}
 
     def acknowledge(self, tenant, incident_id, actor):
