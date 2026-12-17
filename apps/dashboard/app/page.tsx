@@ -44,6 +44,10 @@ type Detail = CaseRow & {
   proposal: { digest: string; category: string } | null;
   review: { reviewer: string; decision: string; reason: string; decided_at: string } | null;
   ticket: { id: string } | null;
+  support_reply: {
+    reply: string; generator: "template" | "model"; digest: string;
+    reviewer: string | null; decision: "approve" | "reject" | null; decided_at: string | null;
+  } | null;
 };
 
 class ApiError extends Error {}
@@ -382,6 +386,26 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
               <dd>{selected.source.via === "admin_graphql" ? "Shopify Admin GraphQL" : "Signed Shopify webhook"}</dd>
               <dt>Store</dt><dd>{selected.source.shop}</dd>
             </dl>
+          </section>}
+          {selected.source && <section className="review">
+            <h3>Customer Support Agent</h3>
+            {selected.support_reply ? <>
+              <p>{selected.support_reply.generator === "model" ? "AI-generated draft" : "Evidence-based draft"}</p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{selected.support_reply.reply}</p>
+              {selected.support_reply.decision ? <p>
+                Reply {selected.support_reply.decision === "approve" ? "approved" : "rejected"} by {selected.support_reply.reviewer}.
+              </p> : <div className="review-actions">
+                {(["reject", "approve"] as const).map(decision => <button type="button" key={decision}
+                  className={decision === "approve" ? "hud-button hud-highlight" : "hud-button"} disabled={busy}
+                  onClick={() => void submit(store => api(store, `/cases/${selected.id}/support/decision`, {
+                    decision, digest: selected.support_reply?.digest,
+                  }))}>{decision === "approve" ? "Approve reply" : "Reject reply"}</button>)}
+              </div>}
+              <p>Approval records your review. Sending is manual.</p>
+            </> : <button type="button" className="hud-button hud-highlight" disabled={busy || selected.status === "processing"}
+              onClick={() => void submit(store => api(store, `/cases/${selected.id}/support/draft`, {}))}>
+              {busy ? "Working…" : "Draft customer reply"}
+            </button>}
           </section>}
           {selected.incident_ref && <section>
             <h3>Affected orders ({selected.affected_order_count})</h3>

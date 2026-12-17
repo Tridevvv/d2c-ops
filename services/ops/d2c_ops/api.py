@@ -14,6 +14,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
+from .customer_support import DraftUnavailable, draft_reply
 from .shopify import ShopifyClient, ShopifyConfig, ShopifyError, evidence_ref, fulfillment_webhook
 from .storage import Conflict, MissingCase, Storage
 from .workflow import Decision, Scenario, ShopifyEvidence, compile_workflow
@@ -58,6 +59,12 @@ class Approval(BaseModel):
     decision: Decision
     digest: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+class SupportDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Decision
+    digest: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 
 
 class ShopifyInspection(BaseModel):
@@ -229,6 +236,30 @@ def create_app(directory: Path | None = None) -> FastAPI:
             request.app.state.triage.ingest_shopify, evidence, f"{shopify.config.shop}/{delivery}"
         )
         return {"status": "recorded", "case_id": case["id"]}
+
+    @app.post("/cases/{case_id}/support/draft")
+    def support_draft(case_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
+        triage = request.app.state.triage
+        with triage.lock:
+            case = triage.storage.view(actor.tenant, case_id)
+            if case["support_reply"] is None:
+                try:
+                    reply, generator = draft_reply(case)
+                except DraftUnavailable as error:
+                    raise HTTPException(503, str(error)) from None
+                triage.storage.save_support_reply(actor.tenant, case_id, reply, generator)
+            return triage.storage.view(actor.tenant, case_id)
+
+    @app.post("/cases/{case_id}/support/decision")
+    def support_decision(
+        case_id: str, body: SupportDecision, request: Request, actor: Annotated[Actor, Depends(operator)]
+    ):
+        triage = request.app.state.triage
+        with triage.lock:
+            triage.storage.review_support_reply(
+                actor.tenant, case_id, actor.name, body.decision, body.digest
+            )
+            return triage.storage.view(actor.tenant, case_id)
 
     @app.post("/cases/{case_id}/decision")
     def decide(case_id: str, body: Approval, request: Request, actor: Annotated[Actor, Depends(operator)]):

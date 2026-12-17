@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -56,6 +57,18 @@ CREATE TABLE IF NOT EXISTS reviews (
     digest TEXT NOT NULL,
     reason TEXT NOT NULL,
     decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant, case_id),
+    FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
+);
+CREATE TABLE IF NOT EXISTS support_replies (
+    tenant TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    generator TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    reviewer TEXT,
+    decision TEXT CHECK (decision IN ('approve', 'reject')),
+    decided_at TEXT,
     PRIMARY KEY (tenant, case_id),
     FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
 );
@@ -194,10 +207,42 @@ class Storage:
             for key, query in (
                 ("review", "SELECT * FROM reviews WHERE tenant = ? AND case_id = ?"),
                 ("ticket", "SELECT * FROM tickets WHERE tenant = ? AND case_id = ?"),
+                ("support_reply", "SELECT * FROM support_replies WHERE tenant = ? AND case_id = ?"),
             ):
                 item = db.execute(query, (tenant, case_id)).fetchone()
                 case[key] = dict(item) if item else None
         return case
+
+    def save_support_reply(self, tenant: str, case_id: str, reply: str, generator: str) -> None:
+        digest = sha256(json.dumps([tenant, case_id, reply, generator]).encode()).hexdigest()
+        with self.connection() as db:
+            db.execute(
+                """INSERT INTO support_replies (tenant, case_id, reply, generator, digest)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant, case_id) DO NOTHING""",
+                (tenant, case_id, reply, generator, digest),
+            )
+
+    def review_support_reply(
+        self, tenant: str, case_id: str, reviewer: str, decision: str, digest: str,
+    ) -> None:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM cases WHERE tenant = ? AND id = ?", (tenant, case_id)).fetchone():
+                raise MissingCase()
+            row = db.execute(
+                "SELECT * FROM support_replies WHERE tenant = ? AND case_id = ?", (tenant, case_id)
+            ).fetchone()
+            if row is None or row["digest"] != digest:
+                raise Conflict("The reply is stale or unavailable for review.")
+            if row["decision"] is not None:
+                if (row["reviewer"], row["decision"]) == (reviewer, decision):
+                    return
+                raise Conflict("A decision has already been recorded for this reply.")
+            db.execute(
+                """UPDATE support_replies SET reviewer = ?, decision = ?, decided_at = CURRENT_TIMESTAMP
+                   WHERE tenant = ? AND case_id = ?""",
+                (reviewer, decision, tenant, case_id),
+            )
 
     def record_activity(self, tenant: str, case_id: str, node: str) -> None:
         with self.connection() as db:
