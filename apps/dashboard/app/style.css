@@ -65,6 +65,7 @@ h1, h2, h3, p, dl, dd, ul { margin: 0; }
 .sprite-datacenter { background-position: 100% 0; }
 .sprite-terminal { background-position: 0 100%; }
 .sprite-hall { background-position: 50% 100%; }
+.sprite-support { background-position: 100% 0; filter: hue-rotate(325deg) drop-shadow(0 15px 15px #000b); }
 .sprite-courier { background-position: 100% 100%; }
 .building-sign {
   position: absolute; bottom: 4%; left: 50%; transform: translateX(-50%);

@@ -8,7 +8,7 @@ import type { Material } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Theme } from "./themes";
 
-export type District = "supervisor" | "shopify" | "backend" | "order" | "operator";
+export type District = "supervisor" | "shopify" | "backend" | "order" | "operator" | "support";
 export type Route = [District, District];
 
 const districts: Record<District, { x: number; z: number; y: number; signal: string }> = {
@@ -16,12 +16,13 @@ const districts: Record<District, { x: number; z: number; y: number; signal: str
   shopify: { x: -10, z: -25, y: 10, signal: "#a6ec86" },
   backend: { x: -11, z: 20, y: 14, signal: "#82b2ff" },
   order: { x: 12, z: -11, y: 10, signal: "#ffc186" },
+  support: { x: 5, z: 15, y: 10, signal: "#72d8ff" },
   operator: { x: 31, z: 17, y: 13, signal: "#e8a1df" },
 };
 
 const routes: Route[] = [
   ["supervisor", "shopify"], ["supervisor", "backend"],
-  ["shopify", "order"], ["backend", "order"], ["order", "operator"],
+  ["shopify", "order"], ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"],
 ];
 
 const address = (district: District) => {
@@ -237,6 +238,22 @@ function districtsArtwork(scene: Scene, parts: Parts) {
         add(frame, [7.8, .35, 1.22], [0, .73, 3.05]);
         for (let crate = -2; crate <= 2; crate++) add(window, [.66, .47 + Math.abs(crate) * .11, .64], [crate * 1.1, 1.05, 3.3]);
         for (const side of [-1, 1]) add(glow, [.09, .12, 4.3], [side * 4.28, 3.8, -.89]);
+        break;
+      }
+      case "support": {
+        const glass = standard("#226783", .22, .35);
+        add(glass, [7.6, 7, 5.9], [0, 4.04, -.5], shapes.shell);
+        for (let floor = 2; floor < 7; floor += 1.15) {
+          add(frame, [7.9, .19, 6.1], [0, floor, -.5]);
+          for (const pane of [-2.5, 0, 2.5]) {
+            add(glow, [1.75, .66, .09], [pane, floor + .55, 2.5]);
+          }
+        }
+        add(frame, [8.2, .42, 6.3], [0, 7.65, -.5], shapes.shell);
+        add(glow, [4.1, 2.8, .52], [0, 9.05, 0], shapes.shell);
+        add(dark, [2.7, .3, .55], [0, 9.45, .04]);
+        add(dark, [1.8, .3, .55], [-.38, 8.8, .04]);
+        add(glow, [1.8, 2.1, .18], [0, 1.58, 2.53]);
         break;
       }
       case "operator": {

@@ -20,7 +20,7 @@ type Props = {
   onReady: (value: boolean) => void;
 };
 
-const districtNames: District[] = ["supervisor", "shopify", "backend", "order", "operator"];
+const districtNames: District[] = ["supervisor", "shopify", "backend", "order", "support", "operator"];
 
 export default function WorldRenderer({ map, palette, reduced, onDistrict, onReady }: Props) {
   const host = useRef<HTMLDivElement>(null);

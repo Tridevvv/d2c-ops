@@ -60,6 +60,13 @@ CREATE TABLE IF NOT EXISTS reviews (
     PRIMARY KEY (tenant, case_id),
     FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
 );
+CREATE TABLE IF NOT EXISTS support_inquiries (
+    tenant TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    PRIMARY KEY (tenant, case_id),
+    FOREIGN KEY (tenant, case_id) REFERENCES cases (tenant, id)
+);
 CREATE TABLE IF NOT EXISTS support_replies (
     tenant TEXT NOT NULL,
     case_id TEXT NOT NULL,
@@ -110,6 +117,21 @@ class Storage:
                    WHERE incident_ref IS NOT NULL"""
             )
             db.execute("INSERT OR IGNORE INTO case_orders SELECT tenant, order_ref, id FROM cases")
+            # Existing drafts predate inquiry classification and handoff collection.
+            db.execute(
+                """INSERT OR IGNORE INTO support_inquiries
+                   SELECT tenant, case_id, 'order_status' FROM support_replies"""
+            )
+            for node in ("support_intake", "support_draft"):
+                db.execute(
+                    """INSERT OR IGNORE INTO case_activity (tenant, case_id, node)
+                       SELECT tenant, case_id, ? FROM support_replies""", (node,)
+                )
+            db.execute(
+                """INSERT OR IGNORE INTO case_activity (tenant, case_id, node)
+                   SELECT tenant, case_id, 'support_review' FROM support_replies WHERE decision IS NOT NULL"""
+            )
+
 
     @contextmanager
     def connection(self):
@@ -208,10 +230,29 @@ class Storage:
                 ("review", "SELECT * FROM reviews WHERE tenant = ? AND case_id = ?"),
                 ("ticket", "SELECT * FROM tickets WHERE tenant = ? AND case_id = ?"),
                 ("support_reply", "SELECT * FROM support_replies WHERE tenant = ? AND case_id = ?"),
+                ("support_inquiry", "SELECT * FROM support_inquiries WHERE tenant = ? AND case_id = ?"),
             ):
                 item = db.execute(query, (tenant, case_id)).fetchone()
                 case[key] = dict(item) if item else None
         return case
+
+    def record_support_inquiry(self, tenant: str, case_id: str, category: str) -> None:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT INTO support_inquiries (tenant, case_id, category)
+                   VALUES (?, ?, ?) ON CONFLICT (tenant, case_id) DO NOTHING""",
+                (tenant, case_id, category),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO case_activity (tenant, case_id, node) VALUES (?, ?, 'support_intake')",
+                (tenant, case_id),
+            )
+            if category != "order_status":
+                db.execute(
+                    "INSERT OR IGNORE INTO case_activity (tenant, case_id, node) VALUES (?, ?, 'support_escalation')",
+                    (tenant, case_id),
+                )
 
     def save_support_reply(self, tenant: str, case_id: str, reply: str, generator: str) -> None:
         digest = sha256(json.dumps([tenant, case_id, reply, generator]).encode()).hexdigest()
@@ -220,6 +261,10 @@ class Storage:
                 """INSERT INTO support_replies (tenant, case_id, reply, generator, digest)
                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant, case_id) DO NOTHING""",
                 (tenant, case_id, reply, generator, digest),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO case_activity (tenant, case_id, node) VALUES (?, ?, 'support_draft')",
+                (tenant, case_id),
             )
 
     def review_support_reply(
@@ -242,6 +287,10 @@ class Storage:
                 """UPDATE support_replies SET reviewer = ?, decision = ?, decided_at = CURRENT_TIMESTAMP
                    WHERE tenant = ? AND case_id = ?""",
                 (reviewer, decision, tenant, case_id),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO case_activity (tenant, case_id, node) VALUES (?, ?, 'support_review')",
+                (tenant, case_id),
             )
 
     def record_activity(self, tenant: str, case_id: str, node: str) -> None:

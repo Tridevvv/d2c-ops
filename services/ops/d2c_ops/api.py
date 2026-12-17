@@ -14,7 +14,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from .customer_support import DraftUnavailable, draft_reply
+from .customer_support import DraftUnavailable, classify_inquiry, draft_reply
 from .shopify import ShopifyClient, ShopifyConfig, ShopifyError, evidence_ref, fulfillment_webhook
 from .storage import Conflict, MissingCase, Storage
 from .workflow import Decision, Scenario, ShopifyEvidence, compile_workflow
@@ -59,6 +59,11 @@ class Approval(BaseModel):
     decision: Decision
     digest: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+class SupportInquiry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
 
 
 class SupportDecision(BaseModel):
@@ -238,10 +243,21 @@ def create_app(directory: Path | None = None) -> FastAPI:
         return {"status": "recorded", "case_id": case["id"]}
 
     @app.post("/cases/{case_id}/support/draft")
-    def support_draft(case_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
+    def support_draft(
+        case_id: str, request: Request, actor: Annotated[Actor, Depends(operator)],
+        body: SupportInquiry | None = None,
+    ):
         triage = request.app.state.triage
         with triage.lock:
             case = triage.storage.view(actor.tenant, case_id)
+            if not case["source"] or case["status"] == "processing":
+                raise Conflict("Recorded Shopify evidence is required for a customer inquiry.")
+            if case["support_inquiry"] is None:
+                category = classify_inquiry(body.message if body else "")
+                triage.storage.record_support_inquiry(actor.tenant, case_id, category)
+                case = triage.storage.view(actor.tenant, case_id)
+            if case["support_inquiry"]["category"] != "order_status":
+                return case
             if case["support_reply"] is None:
                 try:
                     reply, generator = draft_reply(case)
