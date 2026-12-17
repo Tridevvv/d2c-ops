@@ -1,0 +1,63 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from d2c_ops.api import create_app
+from d2c_ops.customer_support import draft_reply
+
+OPERATOR = {"Authorization": "Bearer shopify-dev-operator-demo"}
+OTHER_STORE = {"Authorization": "Bearer northstar-operator-demo"}
+EVIDENCE = {"shop": "demo.myshopify.com", "order_id": "1001", "status": "UNFULFILLED", "via": "admin_graphql"}
+
+
+class CustomerSupportTest(unittest.TestCase):
+    def test_reply_review_lifecycle(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "D2C_SUPPORT_OPENAI_API_KEY": "", "D2C_SUPPORT_MODEL": "",
+        }):
+            path = Path(directory)
+            with TestClient(create_app(path)) as client:
+                case = client.app.state.triage.ingest_shopify(EVIDENCE)
+                url = f"/cases/{case['id']}/support"
+                self.assertEqual(client.post(f"{url}/draft", headers=OTHER_STORE).status_code, 404)
+                response = client.post(f"{url}/draft", headers=OPERATOR)
+                self.assertEqual(response.status_code, 200, response.text)
+                draft = response.json()["support_reply"]
+                self.assertIn("not yet been marked fulfilled", draft["reply"])
+                self.assertEqual(draft["generator"], "template")
+                self.assertIsNone(draft["decision"])
+                self.assertEqual(client.post(f"{url}/draft", headers=OPERATOR).json()["support_reply"], draft)
+                approval = {"digest": draft["digest"], "decision": "approve"}
+                self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json={
+                    **approval, "digest": "0" * 64,
+                }).status_code, 409)
+                self.assertEqual(client.post(f"{url}/decision", headers=OTHER_STORE, json=approval).status_code, 404)
+                result = client.post(f"{url}/decision", headers=OPERATOR, json=approval)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(result.json()["status"], "manual_review")
+                self.assertIsNone(result.json()["ticket"])
+                self.assertEqual(result.json()["support_reply"]["decision"], "approve")
+                self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json=approval).status_code, 200)
+                self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json={
+                    **approval, "decision": "reject",
+                }).status_code, 409)
+            with TestClient(create_app(path)) as client:
+                saved = client.get(f"/cases/{case['id']}", headers=OPERATOR).json()
+                self.assertEqual(saved["support_reply"]["decision"], "approve")
+
+    def test_model_gets_only_fulfillment_fact(self):
+        with patch.dict(os.environ, {
+            "D2C_SUPPORT_OPENAI_API_KEY": "test-key", "D2C_SUPPORT_MODEL": "test-model",
+        }), patch("d2c_ops.customer_support.httpx.post") as post:
+            post.return_value = httpx.Response(200, request=httpx.Request("POST", "https://api.openai.com"),
+                json={"choices": [{"message": {"content": "Thank you for your patience."}}]})
+            result = draft_reply({"source": EVIDENCE, "status": "manual_review"})
+            self.assertEqual(result, ("Thank you for your patience.", "model"))
+            payload = str(post.call_args.kwargs["json"])
+            self.assertNotIn(EVIDENCE["order_id"], payload)
+            self.assertNotIn(EVIDENCE["shop"], payload)

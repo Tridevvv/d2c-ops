@@ -78,3 +78,27 @@ Remove-Variable shopifySecret
 A fulfilled order is marked **No action**. Other statuses go to **Manual review** because this connector supplies no fulfillment-service telemetry. Shopify cases and simulator cases have separate queues. When reporting a live check, record the fulfillment status and outcome and omit credentials and customer details.
 
 The loopback-only `POST /shopify/fulfillment-webhook` handler also accepts signed Shopify `fulfillments/create` and `fulfillments/update` payloads for the configured shop. It verifies the signature over the raw bytes, records only allowlisted fields on failure/error deliveries, and deduplicates repeated deliveries. The local demo does not register a public webhook subscription. [Shopify webhook verification](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)
+
+## Customer Support Agent
+
+Select **Shopify dev store**, open a case with recorded Shopify evidence, and
+choose **Draft customer reply** in the case inspector. The draft uses the recorded
+fulfillment status. Review the text and choose **Approve reply** or **Reject reply**.
+SQLite records the exact draft and operator decision across restarts. The
+fulfillment case retains its original outcome, including manual investigation
+when service evidence is missing. Approval records a decision for manual sending.
+
+The default generator uses an evidence-based template and requires no additional
+credential. To enable model-generated wording, choose an OpenAI model available
+to your API project and set these variables in the backend PowerShell window:
+
+```powershell
+$env:D2C_SUPPORT_MODEL = Read-Host "OpenAI model ID"
+$supportKey = Read-Host "OpenAI API key" -AsSecureString
+$env:D2C_SUPPORT_OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", $supportKey).Password
+Remove-Variable supportKey
+```
+
+Restart FastAPI before drafting a new case. Only a generalized fulfillment fact
+is sent to the model. Customer names, order IDs, store domains, and addresses
+are excluded. Each case supports one persisted draft and decision.
