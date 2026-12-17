@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from .customer_support import DraftUnavailable, classify_inquiry, draft_reply
+from .runtime import AgentRuntime
 from .shopify import ShopifyClient, ShopifyConfig, ShopifyError, evidence_ref, fulfillment_webhook
 from .storage import Conflict, MissingCase, Storage
 from .workflow import Decision, Scenario, ShopifyEvidence, compile_workflow
@@ -150,8 +151,10 @@ class Triage:
             return self.advance(SHOPIFY_TENANT, case_id)
 
 
-def create_app(directory: Path | None = None) -> FastAPI:
+def create_app(directory: Path | None = None, runtime_enabled: bool | None = None) -> FastAPI:
     data_dir = directory or Path(os.environ.get("D2C_DATA_DIR", ".runtime"))
+    if runtime_enabled is None:
+        runtime_enabled = directory is None and os.environ.get("D2C_RUNTIME_ENABLED", "1") != "0"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -168,7 +171,13 @@ def create_app(directory: Path | None = None) -> FastAPI:
                     logger.exception("Could not recover simulated case %s", case_id)
             app.state.triage = triage
             app.state.shopify = ShopifyClient(config, http_client) if config else None
-            yield
+            runtime = AgentRuntime(triage, app.state.shopify, enabled=runtime_enabled)
+            app.state.runtime = runtime
+            runtime.start()
+            try:
+                yield
+            finally:
+                await run_in_threadpool(runtime.stop)
 
     app = FastAPI(title="D2C Ops Simulator", lifespan=lifespan)
 
@@ -187,6 +196,19 @@ def create_app(directory: Path | None = None) -> FastAPI:
     @app.get("/health")
     def health():
         return {"status": "ok", "mode": "simulator"}
+
+    @app.get("/runtime")
+    def runtime_status(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
+        runtime = request.app.state.runtime
+        return runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None)
+
+    @app.post("/runtime/tasks/{task_id}/retry")
+    def retry_runtime_task(task_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
+        runtime = request.app.state.runtime
+        if not runtime.enabled:
+            raise HTTPException(409, "The agent runtime is disabled.")
+        runtime.queue.retry(actor.tenant, task_id)
+        return runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None)
 
     @app.get("/cases")
     def list_cases(request: Request, actor: Annotated[Actor, Depends(current_actor)]):

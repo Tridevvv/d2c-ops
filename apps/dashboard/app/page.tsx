@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import City, { stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
 import { themes, type ThemeName } from "./themes";
+import RuntimePanel, { liveHandoff, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
 
 const tenants = {
   northstar: { name: "Northstar Supply", key: "northstar-operator-demo" },
@@ -86,7 +87,7 @@ function caseName(row: CaseRow) {
 }
 
 type Panel =
-  | { type: "queue" | "operations" | "case" }
+  | { type: "queue" | "operations" | "case" | "runtime" }
   | { type: "station"; id: Station }
   | { type: "workload"; work: Workload };
 
@@ -117,6 +118,10 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
   tenant: Tenant; onTenant: (tenant: Tenant) => void; theme: ThemeName; onTheme: (theme: ThemeName) => void;
 }) {
   const [cases, setCases] = useState<CaseRow[]>([]);
+  const [runtime, setRuntime] = useState<RuntimeSnapshot>();
+  const [runtimeConnected, setRuntimeConnected] = useState(false);
+  const [handoff, setHandoff] = useState<ReturnType<typeof liveHandoff>>();
+  const latestRuntimeEvent = useRef<number | null>(null);
   const [selection, setSelection] = useState<string>();
   const [detail, setDetail] = useState<Detail>();
   const [reason, setReason] = useState("");
@@ -203,6 +208,46 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
     return () => { ignore = true; window.clearInterval(timer); };
   }, [tenant, selection, listRevision]);
 
+  useEffect(() => {
+    let ignore = false;
+    let pending = false;
+    async function refreshRuntime() {
+      if (pending) return;
+      pending = true;
+      try {
+        const snapshot = await api<RuntimeSnapshot>(tenant, "/runtime");
+        if (ignore) return;
+        setRuntime(snapshot);
+        setRuntimeConnected(true);
+        const newest = snapshot.events[0]?.id ?? 0;
+        const lastEvent = latestRuntimeEvent.current;
+        const event = snapshot.events.find(event => event.status === "queued" && event.parent_agent
+          && (lastEvent === null ? Date.now() / 1000 - event.recorded_at < 8 : event.id > lastEvent));
+        if (event) setHandoff(liveHandoff(event));
+        latestRuntimeEvent.current = newest;
+      } catch {
+        if (!ignore) setRuntimeConnected(false);
+      } finally {
+        pending = false;
+      }
+    }
+    void refreshRuntime();
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshRuntime(); }, 1200);
+    return () => { ignore = true; window.clearInterval(timer); };
+  }, [tenant]);
+
+  async function retryRuntimeTask(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      setRuntime(await api<RuntimeSnapshot>(tenant, `/runtime/tasks/${id}/retry`, {}));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Task retry failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(action: (value: Tenant) => Promise<Detail>, showRoute = false) {
     setBusy(true);
     setError("");
@@ -272,9 +317,16 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
     }
   }
 
+  const workerStates: Partial<Record<Station, string>> = {};
+  for (const worker of runtime?.workers ?? []) {
+    workerStates[worker.id] = runtimeConnected ? worker.status : "offline";
+    observations[worker.id] = [runtimeConnected ? workerSummary(worker) : "Runtime connection lost", observations[worker.id]]
+      .filter(Boolean).join(" · ");
+  }
   const caseLabel = selected ? caseName(selected) : undefined;
   const panelTitle = panel?.type === "station" ? stations[panel.id].name
     : panel?.type === "workload" ? panel.work.title
+    : panel?.type === "runtime" ? "Live agent operations"
     : panel?.type === "queue" ? "Case queue"
     : panel?.type === "operations" ? isShopify ? "Inspect Shopify order" : "Dispatch simulation"
     : caseLabel ?? "Case details";
@@ -286,6 +338,8 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
     <City caseId={selection}
       activity={selected?.activity ?? []} caseName={caseLabel} autoPlay={autoReplay === selection}
       pausedByInspector={drawerOpen} observations={observations} palette={themes[theme]}
+      workerStates={workerStates} liveHandoff={runtimeConnected ? handoff : undefined}
+      onLiveHandoff={() => openPanel({ type: "runtime" })}
       onStation={id => openPanel({ type: "station", id })}
       onWorkload={work => openPanel({ type: "workload", work })} />
 
@@ -324,6 +378,11 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
     </header>
 
     <div className="city-context">
+      <button type="button" className="hud-button runtime-trigger" onClick={() => openPanel({ type: "runtime" })}>
+        <span className="runtime-dot" data-connected={runtimeConnected && runtime?.enabled === true} />
+        Live agents <strong>{runtimeConnected ? runtime?.workers.filter(worker => worker.status === "working" || worker.status === "idle").length ?? 0 : "—"}</strong>
+        <small>{runtimeConnected ? "online" : "offline"}</small>
+      </button>
       <button type="button" className="hud-button" onClick={() => openPanel({ type: "queue" })}>
         Case queue <span className="hud-count">{cases.length}</span>
       </button>
@@ -344,6 +403,10 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
           onClick={() => setPanel(null)}>Close</button>
       </div>
       <div className="drawer-body">
+        {panel.type === "runtime" && <RuntimePanel snapshot={runtime} connected={runtimeConnected}
+          onCase={id => { setSelection(id); setAutoReplay(undefined); setPanel({ type: "case" }); }}
+          retrying={busy} onRetry={id => void retryRuntimeTask(id)} />}
+
         {panel.type === "operations" && (isShopify
           ? <form className="drawer-form" onSubmit={(event) => {
             event.preventDefault();

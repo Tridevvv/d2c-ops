@@ -41,9 +41,44 @@ In PowerShell, first set `$env:PYTHONPATH = "services/ops"`, then run `python -m
 
 ## Current scope
 
-Run the simulator on loopback with one FastAPI process. It uses synthetic events, public demo credentials, synchronous graph dispatch, deterministic rules and local SQLite persistence under `.runtime/`. Use `D2C_DATA_DIR` to choose a separate data directory. The per-process lock serializes dispatch and review; the simulated ticket and its case status commit together. The tests cover approval retries, duplicate events, tenant and role isolation, and recovery around a checkpoint and ticket commit.
+Run the application on loopback with one FastAPI process. It uses synthetic and development-store events, public demo credentials, LangGraph dispatch, deterministic rules, optional model-generated wording and local SQLite persistence under `.runtime/`. Use `D2C_DATA_DIR` to choose a separate data directory. The per-process lock serializes dispatch and review; the simulated ticket and its case status commit together. The tests cover approval retries, duplicate events, tenant and role isolation, and recovery around a checkpoint and ticket commit.
 
-The production architecture calls for PostgreSQL, managed authentication, a separate worker, and Shopify development-store integration. The current demo uses no paid model, real orders, external writes or cloud services.
+The production architecture calls for PostgreSQL, managed authentication, independently deployed workers, and a production Shopify implementation. The local runtime uses one process, a read-only development-store integration, and optional external model inference.
+
+## Persistent agent runtime
+
+FastAPI starts the Supervisor and four independent background workers automatically.
+The scheduler dispatches jobs without a browser session. Use **Live agents** to inspect
+worker availability, heartbeats, current work, queue depth, completed and failed jobs,
+observed orders, reply approvals, and recent handoffs. A green building marker indicates
+a running task. New dispatch events can animate a live courier. Case handoff replay
+remains available separately.
+
+| Worker | Execution |
+| --- | --- |
+| Supervisor | Reconcile pending workflow work every 30 seconds; schedule other workers |
+| Shopify | Read the latest 20 updated orders every 120 seconds when configured |
+| Backend Monitoring | Check local case storage every 60 seconds |
+| Order Management | Triage discovered orders or advance pending workflows |
+| Customer Support | Prepare a reply for eligible, freshly observed unfulfilled cases |
+
+The runtime persists tasks, attempts, handoff events and recent Shopify status observations
+in SQLite. Workers claim tasks atomically, jobs are deduplicated, and failed tasks retry
+up to three attempts with a delay. Restarting the single FastAPI process recovers interrupted
+tasks. Operators can retry a terminal failure from the task history. No duplicate reply
+or approval is created when a previously completed task is retried.
+
+The Shopify scan is a bounded development-store scan, using only order IDs and fulfillment
+statuses. Existing case evidence is retained; a newer differing observation requires manual
+review. This pass does not implement full historical pagination or webhook coverage.
+Model calls occur only for eligible new support drafts. Messages still require human review
+and manual sending. Workers can be online and idle between jobs.
+
+Use the existing Shopify and model configuration in the backend terminal. No new API key or
+package is required. Set `D2C_RUNTIME_ENABLED=0` before starting FastAPI to disable background
+execution while preserving its queue and history. The runtime stops when FastAPI stops.
+For continuous execution while the laptop is off, deploy the service and its database to
+an always-on host. The local runtime is intentionally designed for one FastAPI process.
 
 ## Agent City
 
