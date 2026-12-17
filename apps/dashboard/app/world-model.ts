@@ -22,7 +22,7 @@ const districts: Record<District, { x: number; z: number; y: number; signal: str
 
 const routes: Route[] = [
   ["supervisor", "shopify"], ["supervisor", "backend"],
-  ["shopify", "order"], ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"],
+  ["shopify", "order"], ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"], ["supervisor", "order"], ["order", "support"],
 ];
 
 const address = (district: District) => {

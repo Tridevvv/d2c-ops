@@ -104,11 +104,9 @@ class ShopifyClient:
             self._refresh_after = now + max(lifetime - 60, 0)
             return token
 
-    def read_order(self, order_id: str) -> ShopifyEvidence:
-        expected_id = f"gid://shopify/Order/{order_id}"
+    def _graphql(self, payload: dict) -> dict:
         token = self._access_token()
         path = f"/admin/api/{API_VERSION}/graphql.json"
-        payload = {"query": ORDER_QUERY, "variables": {"id": expected_id}}
         response = self._request(path, json=payload, headers={"X-Shopify-Access-Token": token})
         if response.status_code == 401:
             token = self._access_token(expired_token=token)
@@ -122,6 +120,35 @@ class ShopifyClient:
             ):
                 raise ShopifyError(503, "Shopify is limiting requests. Try again shortly.")
             raise ShopifyError(502, "Shopify rejected the order query. Check the read_orders scope.")
+        return body
+
+    def recent_orders(self) -> list[ShopifyEvidence]:
+        body = self._graphql({"query": """
+            query RecentFulfillmentStatuses {
+              orders(first: 20, sortKey: UPDATED_AT, reverse: true) {
+                nodes { id displayFulfillmentStatus }
+              }
+            }
+        """})
+        data = body.get("data")
+        orders = data.get("orders") if isinstance(data, dict) else None
+        nodes = orders.get("nodes") if isinstance(orders, dict) else None
+        if not isinstance(nodes, list) or len(nodes) > 20:
+            raise ShopifyError(502, "Shopify returned invalid recent order evidence.")
+        evidence = []
+        for node in nodes:
+            gid = node.get("id") if isinstance(node, dict) else None
+            prefix = "gid://shopify/Order/"
+            order_id = gid[len(prefix):] if isinstance(gid, str) and gid.startswith(prefix) else ""
+            status = node.get("displayFulfillmentStatus") if isinstance(node, dict) else None
+            if not ORDER_ID.fullmatch(order_id) or not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,40}", status):
+                raise ShopifyError(502, "Shopify returned invalid recent order evidence.")
+            evidence.append({"shop": self.config.shop, "order_id": order_id, "via": "admin_graphql", "status": status})
+        return evidence
+
+    def read_order(self, order_id: str) -> ShopifyEvidence:
+        expected_id = f"gid://shopify/Order/{order_id}"
+        body = self._graphql({"query": ORDER_QUERY, "variables": {"id": expected_id}})
         data = body.get("data")
         if isinstance(data, dict) and "order" in data and data["order"] is None:
             raise ShopifyError(404, "Order not found in this development store or outside the app's order access.")

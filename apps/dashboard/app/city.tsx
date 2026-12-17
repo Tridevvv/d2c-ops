@@ -54,7 +54,7 @@ const steps: Record<string, { title: string; description: string; routes: Route[
 
 const roads: Route[] = [
   ["supervisor", "shopify"], ["supervisor", "backend"], ["shopify", "order"],
-  ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"],
+  ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"], ["supervisor", "order"], ["order", "support"],
 ];
 
 const compactQuery = "(max-width: 700px)";
@@ -191,6 +191,9 @@ type CityProps = {
   pausedByInspector: boolean;
   caseName?: string;
   observations: Partial<Record<Station, string>>;
+  workerStates: Partial<Record<Station, string>>;
+  liveHandoff?: { id: number; work: Workload };
+  onLiveHandoff: () => void;
   palette: Theme;
   onStation: (station: Station) => void;
   onWorkload: (work: Workload) => void;
@@ -209,6 +212,7 @@ export default function City(props: CityProps) {
   const [playbackSession, setPlaybackSession] = useState(session);
   const [playthrough, setPlaythrough] = useState(0);
   const [heldRoute, setHeldRoute] = useState<number | null>(null);
+  const [finishedLive, setFinishedLive] = useState<number>();
   if (playbackSession !== session) {
     setPlaybackSession(session);
     setCursor(autoPlay && activity.length ? 0 : -1);
@@ -219,8 +223,9 @@ export default function City(props: CityProps) {
   const indexInRun = cursor < 0 ? activity.length - 1 : cursor;
   const entry = activity[indexInRun];
   const step = entry && steps[entry.node];
-  const routes = step ? step.routes : [];
   const hasActive = mode === "playing" || mode === "paused";
+  const live = !hasActive && props.liveHandoff?.id !== finishedLive ? props.liveHandoff : undefined;
+  const routes: Route[] = live ? [[live.work.from, live.work.to]] : step ? step.routes : [];
 
   function replay() {
     setPlaythrough(value => value + 1);
@@ -243,14 +248,15 @@ export default function City(props: CityProps) {
         <span aria-hidden="true" />Loading 3D city…
       </div>}
       <div className="city-atmosphere" aria-hidden="true" />
-      <StreetNetwork compact={compact} active={routes} />
+      <StreetNetwork compact={compact} active={hasActive || live ? routes : []} />
       {Object.entries(stations).map(([id, station]) => {
         const key = id as Station;
         const spot = compact ? station.compact : station.wide;
         return <button type="button" key={id} className="city-building city-interactive"
           aria-label={`Inspect ${station.name}`} data-district={key}
           data-side={spot.x < 30 ? "left" : spot.x > 70 ? "right" : "center"}
-          data-active={routes.some(route => route.includes(key))}
+          data-active={((hasActive || !!live) && routes.some(route => route.includes(key))) || props.workerStates[key] === "working"}
+          data-worker-state={props.workerStates[key]}
           style={{ ...coordinates(spot), "--station-color": station.color } as CSSProperties}
           onClick={() => onStation(key)}>
           <span className={`building-art city-sprite sprite-${station.building}`} aria-hidden="true" />
@@ -260,7 +266,10 @@ export default function City(props: CityProps) {
           </span>
         </button>;
       })}
-      {step && routes.map(([from, to], index) => <Courier
+      {live ? <Courier key={`live-${live.id}`} work={live.work}
+        compact={compact} reduced={reduced} idle={false} running={!pausedByInspector}
+        onFinish={() => setFinishedLive(live.id)} onHold={() => {}}
+        onInspect={props.onLiveHandoff} /> : step && routes.map(([from, to], index) => <Courier
         key={`${playthrough}-${entry.sequence}-${index}`}
         work={{ ...step, from, to, at: entry.recorded_at, source: caseName ?? "Selected case" }}
         compact={compact} reduced={reduced} idle={!hasActive}
@@ -271,7 +280,7 @@ export default function City(props: CityProps) {
       />)}
     </section>
     <div className="city-playback">
-      {step && <span className="playback-name" aria-live="polite">{step.title}<small>{indexInRun + 1} / {activity.length}</small></span>}
+      {live ? <span className="playback-name" aria-live="polite">Live · {live.work.title}</span> : step && <span className="playback-name" aria-live="polite">Case replay · {step.title}<small>{indexInRun + 1} / {activity.length}</small></span>}
       {hasActive && <button className="hud-button" type="button"
         onClick={() => setMode(mode === "playing" ? "paused" : "playing")}>
         {mode === "playing" ? "Pause" : "Resume"}
