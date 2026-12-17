@@ -157,6 +157,14 @@ class MobileMonitor:
                 self.record(db, tenant, task_id, entry, now)
         return self.snapshot(tenant)
 
+    def open_incidents(self, tenant):
+        with self.storage.connection() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT id FROM mobile_incidents
+                   WHERE tenant=? AND recovered_at IS NULL ORDER BY opened_at""",
+                (tenant,),
+            )]
+
     def snapshot(self, tenant):
         with self.storage.connection() as db:
             checks = [dict(row) for row in db.execute(
@@ -169,10 +177,16 @@ class MobileMonitor:
                 """SELECT id,app,platform,version,result,opened_at,recovered_at,
                           acknowledged_at,acknowledged_by
                    FROM mobile_incidents WHERE tenant=?
-                   ORDER BY recovered_at IS NOT NULL, opened_at DESC LIMIT 60""",
+                   ORDER BY recovered_at IS NOT NULL, acknowledged_at IS NOT NULL, opened_at DESC LIMIT 60""",
                 (tenant,),
             )]
+            pending_count = db.execute(
+                """SELECT COUNT(*) FROM mobile_incidents
+                   WHERE tenant=? AND recovered_at IS NULL AND acknowledged_at IS NULL""",
+                (tenant,),
+            ).fetchone()[0]
         return {
+            "pending_count": pending_count,
             "configured": self.configured(tenant),
             "source": "synthetic_fixture",
             "checks": checks,

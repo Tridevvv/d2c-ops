@@ -13,7 +13,7 @@ type Props = {
   onReady: (value: boolean) => void;
 };
 type Position = { x?: number; y?: number; visible: boolean };
-const districtNames: Station[] = ["supervisor", "shopify", "backend", "order", "support", "mobile", "operator"];
+const districtNames = Object.keys(stations) as Station[];
 
 function place(element: HTMLElement, point: Position) {
   element.dataset.onScreen = String(point.visible);
@@ -38,10 +38,12 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
   useEffect(() => {
     let disposed = false;
     let started = false;
+    let rejected = false;
     const controller = new AbortController();
 
     function fallback() {
       if (disposed) return;
+      rejected = true;
       setFailure(true);
       setExportAvailable(false);
       setReady(false);
@@ -49,7 +51,7 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
     }
 
     function receive(event: MessageEvent) {
-      if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow ||
+      if (rejected || event.origin !== window.location.origin || event.source !== frame.current?.contentWindow ||
           event.data?.type !== "d2c-godot") return;
       const data = event.data;
       if (data.kind === "ready") {
@@ -62,6 +64,10 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
       } else if (data.kind === "district" && districtNames.includes(data.id)) {
         inputs.current.onDistrict(data.id);
       } else if (data.kind === "positions" && map.current) {
+        if (districtNames.some(id => !data.markers?.[id])) {
+          fallback();
+          return;
+        }
         for (const id of districtNames) {
           const element = map.current.querySelector<HTMLElement>(`[data-district="${id}"]`);
           if (element && data.markers?.[id]) place(element, data.markers[id]);
@@ -139,7 +145,7 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
       <span className="camera-hint">Drag to orbit</span>
     </div>}
     {failure && <div className="godot-fallback" role="status">
-      3D city unavailable. You can still inspect agents and review cases.
+      3D city unavailable or outdated. You can still inspect agents and review cases.
     </div>}
   </>;
 }

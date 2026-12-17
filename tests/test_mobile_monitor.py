@@ -92,6 +92,21 @@ class MobileMonitorTest(unittest.TestCase):
         with self.assertRaises(MissingCase):
             self.monitor.acknowledge("daymark", incident["id"], "operator")
 
+    def test_open_incidents_and_pending_count_are_not_limited_by_history(self):
+        for version in range(61):
+            self.fixtures["northstar"] = [
+                observation("android", version=str(version), crash_count=1),
+            ]
+            self.monitor.scan("northstar", f"scan-{version}")
+        snapshot = self.monitor.snapshot("northstar")
+        self.assertEqual(len(snapshot["incidents"]), 60)
+        self.assertEqual(snapshot["pending_count"], 61)
+        open_incidents = self.monitor.open_incidents("northstar")
+        self.assertEqual(len(open_incidents), 61)
+        self.assertEqual(self.monitor.open_incidents("daymark"), [])
+        self.monitor.acknowledge("northstar", open_incidents[0]["id"], "operator")
+        self.assertEqual(self.monitor.snapshot("northstar")["pending_count"], 60)
+
     def test_configuration_rejects_malformed_or_identifying_data(self):
         invalid_entries = [
             {"device_id": "not-allowed"},
