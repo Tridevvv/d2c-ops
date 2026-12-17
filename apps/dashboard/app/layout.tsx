@@ -6,7 +6,8 @@ import "./style.css";
 
 export const metadata: Metadata = {
   title: "D2C Ops | Agent City",
-  description: "Supervise simulated fulfillment exceptions and review agent recommendations.",
+  description: "Monitor live AI agent workers, manage ecommerce operations and review customer support recommendations.",
+  icons: { icon: "/brand/d2c-mark.png" },
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

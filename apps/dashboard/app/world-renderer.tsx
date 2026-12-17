@@ -8,6 +8,10 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { buildWorld, districtMarker, type District } from "./world-model";
 import type { Theme } from "./themes";
 
@@ -43,7 +47,7 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
     }
 
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.03;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
     // Buildings do not move, so reuse their shadow map while couriers travel.
@@ -56,10 +60,18 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
     const environmentGenerator = new PMREMGenerator(renderer);
     const environment = environmentGenerator.fromScene(room, .08);
     world.scene.environment = environment.texture;
-    world.scene.environmentIntensity = .43;
+    world.scene.environmentIntensity = .68;
     room.dispose();
     environmentGenerator.dispose();
     const camera = new OrthographicCamera(-1, 1, 1, -1, .1, 310);
+    const composer = new EffectComposer(renderer);
+    const scenePass = new RenderPass(world.scene, camera);
+    const bloomPass = new UnrealBloomPass(new Vector2(1, 1), .25, .32, 1.12);
+    const outputPass = new OutputPass();
+    composer.addPass(scenePass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    let enhancedLighting = false;
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !inputs.current.reduced;
     controls.dampingFactor = .08;
@@ -73,9 +85,10 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
 
     let needsDraw = true;
     function reset() {
-      camera.position.set(47, 66, 91);
+      const focusX = (surface?.clientWidth ?? 0) >= 1100 ? -7 : -1;
+      camera.position.set(focusX + 48, 62, 91);
       camera.zoom = 1;
-      controls.target.set(-1, 0, 0);
+      controls.target.set(focusX, 0, 0);
       camera.updateProjectionMatrix();
       controls.update();
       needsDraw = true;
@@ -98,7 +111,7 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
       height = surface.clientHeight;
       if (!width || !height) return;
       const aspect = width / height;
-      const vertical = Math.max(75, 77 / aspect);
+      const vertical = Math.max(78, 79 / aspect);
       camera.left = -vertical * aspect / 2;
       camera.right = vertical * aspect / 2;
       camera.top = vertical / 2;
@@ -106,6 +119,11 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, width < 710 ? 1.4 : 1.65));
       renderer.setSize(width, height, false);
+      enhancedLighting = width >= 900 && renderer.capabilities.maxTextureSize >= 4096;
+      if (enhancedLighting) {
+        composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.3));
+        composer.setSize(width, height);
+      }
       needsDraw = true;
     }
     const resizeObserver = new ResizeObserver(resize);
@@ -186,6 +204,18 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
         if (button) place(button, point);
       }
 
+      for (const beacon of world.beacons) {
+        const station = field.querySelector<HTMLElement>(`[data-district="${beacon.district}"]`);
+        const state = station?.dataset.workerState;
+        const active = state === "working";
+        const intensity = active
+          ? inputs.current.reduced ? 2.5 : 2.5 + Math.sin(time * .004) * .8
+          : state === "offline" || state === "unavailable" ? .12 : .65;
+        if (Math.abs(beacon.material.emissiveIntensity - intensity) > .025) {
+          beacon.material.emissiveIntensity = intensity;
+          needsDraw = true;
+        }
+      }
       for (const road of world.roadModels) road.highlight.visible = false;
       const carriers = field.querySelectorAll<HTMLElement>("[data-route-from]");
       const traffic: string[] = [];
@@ -216,12 +246,23 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
         courier.legs[0].rotation.x = stride * .48;
         courier.legs[1].rotation.x = -stride * .48;
         courier.body.position.y = walking ? Math.abs(stride) * .095 : 0;
-        place(carrier, position.clone().add(new Vector3(0, 1.3, 0)));
+        place(carrier, position.clone().add(new Vector3(0, 1.65, 0)));
       });
 
       const trafficKey = traffic.join(";");
       if (needsDraw || cameraMoved || trafficKey !== lastTraffic) {
-        renderer.render(world.scene, camera);
+        if (enhancedLighting) {
+          try {
+            composer.render();
+          } catch {
+            // Some graphics drivers do not support the postprocessing targets.
+            enhancedLighting = false;
+            renderer.setRenderTarget(null);
+            renderer.render(world.scene, camera);
+          }
+        } else {
+          renderer.render(world.scene, camera);
+        }
         lastTraffic = trafficKey;
         needsDraw = false;
       }
@@ -261,6 +302,10 @@ export default function WorldRenderer({ map, palette, reduced, onDistrict, onRea
       geometries.forEach(geometry => geometry.dispose());
       materials.forEach(material => material.dispose());
       world.tileMap.dispose();
+      bloomPass.dispose();
+      outputPass.dispose();
+      scenePass.dispose();
+      composer.dispose();
       environment.dispose();
       renderer.dispose();
       canvas.remove();
