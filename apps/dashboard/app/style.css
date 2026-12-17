@@ -294,7 +294,7 @@ body { font-family: "Inter Variable", system-ui, sans-serif; }
 .theme-swatches i { width: 11px; height: 11px; border: 1px solid #ffffff4f; border-radius: 50%; }
 
 .world-canvas { position: absolute; inset: 0; z-index: 1; opacity: 0; pointer-events: none; }
-.world-canvas canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.world-canvas iframe { display: block; width: 100%; height: 100%; border: 0; touch-action: none; }
 .world-ready .world-canvas { opacity: 1; pointer-events: auto; }
 .world-ready .city-roads { visibility: hidden; }
 .world-ready .city-building, .world-ready .city-courier {
@@ -488,4 +488,15 @@ body { font-family: "Inter Variable", system-ui, sans-serif; }
   .city-playback { bottom: 60px; }
   .city-dashboard[data-overview-open="true"] .camera-tools, .camera-tools { bottom: 61px; left: 9px; }
   .city-drawer { top: auto; bottom: 108px; right: 8px; width: calc(100% - 16px); max-height: 64dvh; }
+}
+
+
+.godot-fallback {
+  position: absolute; z-index: 4; top: 76px; left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 32px); padding: 7px 11px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--hud); color: var(--muted); font-size: .73rem;
+}
+.godot-fallback code { color: var(--cyan); }
+@media (max-width: 540px) {
+  .godot-fallback { top: 59px; width: max-content; max-width: calc(100% - 18px); }
 }
