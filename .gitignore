@@ -7,3 +7,6 @@ node_modules/
 __pycache__/
 *.pyc
 *.tsbuildinfo
+
+# Local Godot exports are generated from the editable project.
+apps/dashboard/public/godot/

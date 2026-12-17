@@ -11,7 +11,7 @@ function UnavailableWorld({ onReady }: { onReady: (value: boolean) => void }) {
 }
 
 const WorldRenderer = dynamic(
-  () => import("./world-renderer").catch(() => ({ default: UnavailableWorld })),
+  () => import("./godot-renderer").catch(() => ({ default: UnavailableWorld })),
   { ssr: false },
 );
 
@@ -245,7 +245,7 @@ export default function City(props: CityProps) {
       data-world-state={worldState} aria-label="Interactive agent city">
       <WorldRenderer map={map} palette={palette} reduced={reduced} onDistrict={onStation} onReady={onWorldReady} />
       {worldState === "loading" && <div className="world-loading" role="status">
-        <span aria-hidden="true" />Loading 3D city…
+        <span aria-hidden="true" />Loading Godot city…
       </div>}
       <div className="city-atmosphere" aria-hidden="true" />
       <StreetNetwork compact={compact} active={hasActive || live ? routes : []} />

@@ -19,6 +19,8 @@ In PowerShell, activate with `.venv\Scripts\Activate.ps1` and use the same remai
 
 **Terminal 2**
 
+Install the Godot Web export under `apps/dashboard/public/godot/` using the instructions in **Godot Agent City** below.
+
 ```bash
 cd apps/dashboard
 npm ci
@@ -79,6 +81,40 @@ package is required. Set `D2C_RUNTIME_ENABLED=0` before starting FastAPI to disa
 execution while preserving its queue and history. The runtime stops when FastAPI stops.
 For continuous execution while the laptop is off, deploy the service and its database to
 an always-on host. The local runtime is intentionally designed for one FastAPI process.
+
+## Godot Agent City
+
+The interactive 3D scene is a Godot 4.8 project in `apps/agent-city`. The Next.js
+dashboard embeds its single-threaded Web export and sends worker states, theme colors,
+camera commands and real handoff animation progress through a same-origin message bridge.
+Godot returns projected district and courier positions plus building-selection events.
+The existing accessible dashboard controls and the 2D fallback remain available.
+
+### View a prebuilt export
+
+Place the exported files (`index.html`, `index.js`, `index.wasm`, `index.pck` and audio
+worklets) in `apps/dashboard/public/godot/` before starting the dashboard.
+The export is a generated artifact and is excluded from Git.
+
+### Edit or regenerate the city
+
+Install the [Godot 4.8 editor](https://godotengine.org/download/windows/) and its
+matching export templates using **Editor → Manage Export Templates**. Open
+`apps/agent-city/project.godot` in Godot to edit the city.
+
+In PowerShell, specify the editor executable if it is not on PATH (use the console
+executable from the Godot download on Windows):
+
+```powershell
+$env:GODOT_BIN = "C:\path\to\Godot_v4.8-stable_win64_console.exe"
+cd apps/dashboard
+npm run godot:export
+npm run dev
+```
+
+The export uses the Compatibility renderer and does not require cross-origin isolation.
+Run the export again after changing GDScript or 3D resources. The backend and worker
+runtime execute independently of the Godot scene.
 
 ## Agent City
 
