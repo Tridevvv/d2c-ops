@@ -56,7 +56,7 @@ The production architecture calls for PostgreSQL, managed authentication, indepe
 
 ## Persistent agent runtime
 
-FastAPI starts the Supervisor and four independent background workers automatically.
+FastAPI starts the Supervisor and six additional background workers automatically.
 The scheduler dispatches jobs without a browser session. Use **Live agents** to inspect
 worker availability, heartbeats, current work, queue depth, completed and failed jobs,
 observed orders, reply approvals, and recent handoffs. A green building marker indicates
@@ -70,6 +70,8 @@ remains available separately.
 | Backend Monitoring | Check local case storage every 60 seconds |
 | Order Management | Triage discovered orders or advance pending workflows |
 | Customer Support | Prepare a reply for eligible, freshly observed unfulfilled cases |
+| Web Application | Check configured endpoints and optional staging journeys |
+| Mobile Application | Record synthetic aggregate Android and iOS health observations |
 
 The runtime persists tasks, attempts, handoff events and recent Shopify status observations
 in SQLite. Workers claim tasks atomically, jobs are deduplicated, and failed tasks retry
@@ -88,6 +90,34 @@ package is required. Set `D2C_RUNTIME_ENABLED=0` before starting FastAPI to disa
 execution while preserving its queue and history. The runtime stops when FastAPI stops.
 For continuous execution while the laptop is off, deploy the service and its database to
 an always-on host. The local runtime is intentionally designed for one FastAPI process.
+
+### Mobile Application monitoring
+
+The mobile worker checks aggregate Android and iOS app health every two minutes. It stores
+app label, platform, version, crash count, API failures, p95 latency, availability, source
+and observation time. Default observations are explicitly labeled synthetic fixtures; no
+mobile SDK, device identifier, log payload, credential or outbound telemetry request is
+used. Each tenant has separate checks and incidents.
+
+To override fixtures for a local run, set `D2C_MOBILE_FIXTURES` in the backend terminal to
+a JSON object keyed by tenant. Each entry must include `app`, `platform` (`android` or `ios`),
+`version`, `available`, `crash_count`, `api_failures`, `p95_latency_ms` and
+`availability_percent`. Configure at most eight app/platform/version observations per
+tenant. Unspecified tenants keep their default synthetic fixture; use an empty list to
+disable monitoring for one tenant. Set all four metric fields to `null` when `available`
+is false. For example:
+
+```powershell
+$env:D2C_MOBILE_FIXTURES = '{"northstar":[{"app":"d2c-storefront","platform":"android","version":"1.0.0","available":true,"crash_count":0,"api_failures":0,"p95_latency_ms":240,"availability_percent":99.95},{"app":"d2c-storefront","platform":"ios","version":"1.0.0","available":true,"crash_count":0,"api_failures":0,"p95_latency_ms":240,"availability_percent":99.95}]}'
+```
+
+An observation is degraded when it reports crashes, API failures, p95 latency of at least
+2,000 ms or availability below 99%. Unavailable telemetry is recorded separately and is
+not treated as recovery. Open incidents deduplicate by tenant, app, platform and version;
+a healthy observation records recovery. The Supervisor routes aggregate incident evidence
+to Backend Monitoring, and an operator can acknowledge incidents in the Mobile Application
+district. These fixtures are a development path only; connecting a real mobile telemetry
+provider requires an authorized source and deployment-specific credential isolation.
 
 ## Godot Agent City
 
@@ -218,7 +248,7 @@ Only explicitly configured links are checked. Redirects are recorded without fol
 them. Deployment configuration is the only source of destinations; DNS results must
 all be public, the connection uses a validated address and TLS verifies the original
 hostname. Response bodies, URLs and credentials are excluded from persisted check history.
-Re-export the Godot city to see the new district.
+Re-export the Godot city to see the Web Application and Mobile Application districts.
 
 ### Browser storefront journeys (staging only)
 

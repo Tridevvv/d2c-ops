@@ -25,6 +25,7 @@ export const stations = {
   order: { name: "Order Management", building: "terminal", wide: { x: 66, y: 50 }, compact: { x: 76, y: 54 }, color: "#ffbf7c" },
   support: { name: "Customer Support", building: "support", wide: { x: 62, y: 76 }, compact: { x: 24, y: 78 }, color: "#72d8ff" },
   web: { name: "Web Application", building: "web", wide: { x: 77, y: 28 }, compact: { x: 50, y: 16 }, color: "#d5a0ff" },
+  mobile: { name: "Mobile Application", building: "mobile", wide: { x: 86, y: 47 }, compact: { x: 50, y: 42 }, color: "#75d7ff" },
   operator: { name: "Human Review", building: "hall", wide: { x: 86, y: 72 }, compact: { x: 75, y: 78 }, color: "#ffacdf" },
 } as const;
 
@@ -56,7 +57,9 @@ const steps: Record<string, { title: string; description: string; routes: Route[
 const roads: Route[] = [
   ["supervisor", "web"], ["web", "supervisor"],
   ["supervisor", "shopify"], ["supervisor", "backend"], ["shopify", "order"],
-  ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"], ["supervisor", "order"], ["order", "support"],
+  ["backend", "order"], ["order", "operator"], ["shopify", "support"], ["support", "operator"], ["support", "supervisor"],
+  ["supervisor", "order"], ["order", "support"], ["supervisor", "mobile"], ["mobile", "supervisor"],
+  ["mobile", "backend"], ["backend", "mobile"],
 ];
 
 const compactQuery = "(max-width: 700px)";

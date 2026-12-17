@@ -8,6 +8,7 @@ const DISTRICTS = {
 	"order": {"position": Vector3(15, 0, -10), "height": 8.0, "color": "#ffc186"},
 	"support": {"position": Vector3(6, 0, 16), "height": 11.0, "color": "#72d8ff"},
 	"web": {"position": Vector3(29, 0, -27), "height": 12.0, "color": "#d5a0ff"},
+	"mobile": {"position": Vector3(30, 0, -5), "height": 8.5, "color": "#75d7ff"},
 	"operator": {"position": Vector3(31, 0, 17), "height": 10.0, "color": "#e8a1df"},
 }
 const ROUTES = [
@@ -15,6 +16,7 @@ const ROUTES = [
 	["supervisor", "shopify"], ["supervisor", "backend"], ["shopify", "order"],
 	["backend", "order"], ["order", "operator"], ["shopify", "support"],
 	["support", "operator"], ["support", "supervisor"], ["supervisor", "order"], ["order", "support"],
+	["supervisor", "mobile"], ["mobile", "supervisor"], ["mobile", "backend"], ["backend", "mobile"],
 ]
 
 var geometry: RefCounted
@@ -259,6 +261,17 @@ func build_district(id: String) -> void:
 			geometry.box(station, accent, Vector3(7.8, 0.15, 0.2), Vector3(0, level, 3.05))
 		geometry.box(station, frame, Vector3(8.5, 0.5, 7.0), Vector3(0, 9.9, -0.25))
 		geometry.box(station, accent, Vector3(4.5, 2.3, 0.35), Vector3(0, 11.1, 0))
+	elif id == "mobile":
+		var android_screen := mat("#8fe69a", 0.12, 0.3, 0.45)
+		var ios_screen := mat("#8fbaff", 0.12, 0.3, 0.45)
+		for side in [-1, 1]:
+			var center := Vector3(side * 2.05, 3.55, 0.3)
+			geometry.box(station, frame, Vector3(2.45, 5.4, 0.55), center)
+			geometry.box(station, dark, Vector3(2.12, 4.94, 0.15), center + Vector3(0, 0, 0.34))
+			var screen: StandardMaterial3D = android_screen if side == -1 else ios_screen
+			geometry.box(station, screen, Vector3(1.78, 3.6, 0.08), center + Vector3(0, 0.08, 0.45))
+			geometry.box(station, accent, Vector3(0.65, 0.08, 0.08), center + Vector3(0, 2.0, 0.45))
+			geometry.sphere(station, frame, Vector3(0.22, 0.22, 0.12), center + Vector3(0, -2.42, 0.46))
 	elif id == "support":
 		geometry.box(station, glass, Vector3(7.7, 7.9, 6.0), Vector3(0, 4.65, -0.3))
 		for floor_index in range(2, 8):

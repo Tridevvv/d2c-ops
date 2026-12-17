@@ -10,6 +10,7 @@ from .customer_support import DraftUnavailable, draft_reply
 from .shopify import ShopifyError, evidence_ref
 from .storage import Conflict, MissingCase
 from .web_monitor import WebMonitor, load_targets
+from .mobile_monitor import MobileMonitor, load_fixtures
 from .storefront_journey import load_journeys
 from .shopify_storefront import load_shopify_journey
 
@@ -22,10 +23,11 @@ AGENTS = {
     "order": ("Order Management", "Run fulfillment triage"),
     "support": ("Customer Support", "Prepare order-status replies for approval"),
     "web": ("Web Application", "Monitor configured storefront endpoints and escalate incidents"),
+    "mobile": ("Mobile Application", "Monitor aggregate Android and iOS app health"),
 }
 TENANTS = ("northstar", "daymark", "shopify-dev")
 MAX_ATTEMPTS = 3
-INTERVALS = {"supervisor": 30, "shopify": 120, "backend": 60, "web": 120}
+INTERVALS = {"supervisor": 30, "shopify": 120, "backend": 60, "web": 120, "mobile": 120}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runtime_tasks (
     id TEXT PRIMARY KEY,
@@ -194,7 +196,8 @@ class TaskQueue:
             ).fetchone()
         return json.loads(row["evidence"]) if row else None
 
-    def snapshot(self, tenant, enabled, shopify_configured=False, web_configured=False):
+    def snapshot(self, tenant, enabled, shopify_configured=False, web_configured=False,
+                 mobile_configured=False):
         with self.storage.connection() as db:
             counts = {row["status"]: row["total"] for row in db.execute(
                 "SELECT status, COUNT(*) AS total FROM runtime_tasks WHERE tenant = ? GROUP BY status", (tenant,),
@@ -227,6 +230,8 @@ class TaskQueue:
                 available = (agent != "shopify" or (shopify_configured and tenant == "shopify-dev"))
                 if agent == "web":
                     available = web_configured
+                if agent == "mobile":
+                    available = mobile_configured
                 workers.append({
                     "id": agent, "name": name, "responsibility": responsibility,
                     "status": "offline" if not online else "unavailable" if not available else "working" if running else "idle",
@@ -256,6 +261,7 @@ class AgentRuntime:
         self.enabled = enabled
         self.queue = TaskQueue(triage.storage)
         self.web = WebMonitor(triage.storage, load_targets(TENANTS), load_journeys(TENANTS), load_shopify_journey())
+        self.mobile = MobileMonitor(triage.storage, load_fixtures(TENANTS))
         self.stop_event = Event()
         self.poll_interval = poll_interval
         self.threads = []
@@ -285,6 +291,8 @@ class AgentRuntime:
                 continue
             for tenant in tenants:
                 if agent == "web" and not self.web.configured(tenant):
+                    continue
+                if agent == "mobile" and not self.mobile.configured(tenant):
                     continue
                 kind = f"{agent}_scan"
                 if not self.queue.has_pending(tenant, kind):
@@ -348,6 +356,26 @@ class AgentRuntime:
                 self.queue.enqueue(tenant, f"web-shopify:{task['payload']['incident_id']}", "shopify",
                                    "shopify_scan", parent="supervisor")
             return "Storefront incident recorded; operator review requested and evidence checks dispatched."
+        if kind == "mobile_scan":
+            snapshot = self.mobile.scan(tenant, task["id"])
+            for incident in snapshot["incidents"]:
+                if incident["recovered_at"] is None:
+                    self.queue.enqueue(
+                        tenant, f"mobile-incident:{incident['id']}", "supervisor",
+                        "mobile_incident_review", {"incident_id": incident["id"]}, "mobile",
+                    )
+            return f"Recorded {len(self.mobile.fixtures.get(tenant, []))} aggregate mobile health observations."
+        if kind == "mobile_incident_review":
+            incident = self.mobile.incident(tenant, task["payload"]["incident_id"])
+            self.queue.enqueue(
+                tenant, f"mobile-backend:{incident['id']}", "backend",
+                "mobile_evidence_review", {"incident_id": incident["id"]}, "supervisor",
+            )
+            return "Mobile incident reviewed; aggregate evidence sent to Backend Monitoring and operator review requested."
+        if kind == "mobile_evidence_review":
+            incident = self.mobile.incident(tenant, task["payload"]["incident_id"])
+            return (f"Reviewed {incident['platform']} {incident['app']} {incident['version']} "
+                    f"mobile evidence ({incident['result']}); no device identifiers or logs received.")
         if kind == "backend_scan":
             return f"Local case storage available; {len(storage.list_cases(tenant))} cases recorded."
         if kind == "shopify_scan":

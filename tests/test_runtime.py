@@ -43,7 +43,8 @@ class RuntimeTest(unittest.TestCase):
                 else:
                     self.fail(f"Background workers did not finish: {snapshot}")
                 self.assertEqual(snapshot["observed_orders"], 1)
-                self.assertEqual(len(snapshot["workers"]), 6)
+                self.assertEqual(len(snapshot["workers"]), 7)
+                self.assertIn("mobile", {worker["id"] for worker in snapshot["workers"]})
                 self.assertTrue(all(worker["heartbeat"] is not None for worker in snapshot["workers"]))
                 self.assertEqual(snapshot["counts"].get("failed", 0), 0)
                 self.assertTrue(any(event["parent_agent"] == "shopify" and event["agent"] == "order"

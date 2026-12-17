@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import Image from "next/image";
 import City, { stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
 import { themes, type ThemeName } from "./themes";
-import RuntimePanel, { WebMonitorPanel, liveHandoff, taskName, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
+import RuntimePanel, { MobileMonitorPanel, WebMonitorPanel, liveHandoff, taskName, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
 
 const tenants = {
   northstar: { name: "Northstar Supply" },
@@ -376,6 +376,18 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
     }
   }
 
+  async function acknowledgeMobileIncident(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(tenant, `/mobile-monitor/incidents/${id}/acknowledge`, {});
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Mobile incident acknowledgement failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function retryRuntimeTask(id: string) {
     setBusy(true);
     setError("");
@@ -507,7 +519,7 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
         <span className="runtime-dot" data-connected={runtimeConnected && runtime?.enabled === true} />
         <span>{runtimeStatus}</span>
         <span className="header-divider" />
-        <strong>{onlineCount}/{runtime?.workers.length ?? 6}</strong><span>workers online</span>
+        <strong>{onlineCount}/{runtime?.workers.length ?? 7}</strong><span>workers online</span>
       </div>
       <div className="city-controls">
         <button type="button" className="hud-button" onClick={() => openPanel({ type: "help" })}>Help</button>
@@ -566,6 +578,7 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
         <button type="button" onClick={() => openQueue("replies")}><span>Reply approvals</span><strong>{runtime ? runtime.approvals : "—"}</strong></button>
       </div>
       <button type="button" className="hud-button" onClick={() => openPanel({ type: "station", id: "web" })}>Open storefront incidents ({runtime?.web?.incidents.filter(incident => !incident.recovered_at && !incident.acknowledged_at).length ?? 0})</button>
+      <button type="button" className="hud-button" onClick={() => openPanel({ type: "station", id: "mobile" })}>Open mobile incidents ({runtime?.mobile?.incidents.filter(incident => !incident.recovered_at && !incident.acknowledged_at).length ?? 0})</button>
       <div className="overview-section-heading"><h3>Agent roster</h3><span>{onlineCount} online</span></div>
       <div className="overview-agents">
         {runtime?.workers.map(worker => <button type="button" key={worker.id}
@@ -697,6 +710,7 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
           <button className="hud-button" onClick={() => setPanel({ type: "runtime" })}>View task history</button>
         </section>}
         {panel.type === "station" && panel.id === "web" && <WebMonitorPanel snapshot={runtime?.web} canWrite={canWrite && !busy && runtimeConnected} acknowledge={id => void acknowledgeWebIncident(id)} />}
+        {panel.type === "station" && panel.id === "mobile" && <MobileMonitorPanel snapshot={runtime?.mobile} canWrite={canWrite && !busy && runtimeConnected} acknowledge={id => void acknowledgeMobileIncident(id)} />}
         {panel.type === "station" && !showCase && <div className="inspector-content">
           <p>{observations[panel.id] ?? "No finding is recorded for this station."}</p>
           {!!stationHistory.length && <section className="station-history">
