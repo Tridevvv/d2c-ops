@@ -26,6 +26,7 @@ type RuntimeEvent = {
 export type WebSnapshot = {
   configured: number;
   journey_configured?: boolean;
+  shopify_journey_configured?: boolean;
   checks: { target: string; kind: string; result: string; http_status: number | null; latency_ms: number; checked_at: number }[];
   incidents: { id: string; target: string; kind: string; result: string; opened_at: number; recovered_at: number | null; acknowledged_at: number | null }[];
 };
@@ -150,19 +151,20 @@ export function WebMonitorPanel({ snapshot, canWrite, acknowledge }: {
   if (!snapshot) return <p>Waiting for monitoring history…</p>;
   return <div className="runtime-panel">
     <h3>Storefront monitoring</h3>
-    <p>{snapshot.configured || snapshot.journey_configured ? `${snapshot.configured} configured endpoints · checks every two minutes` : "Configure public HTTPS endpoints in the backend to enable monitoring."}</p>
+    <p>{snapshot.configured || snapshot.journey_configured || snapshot.shopify_journey_configured ? `${snapshot.configured} configured endpoints · checks every two minutes` : "Configure public HTTPS endpoints in the backend to enable monitoring."}</p>
     {snapshot.journey_configured && <p>Staging browser journey enabled · home, product, cart, checkout and links</p>}
+    {snapshot.shopify_journey_configured && <p>Shopify QA journey enabled · storefront access, catalog, product, cart, checkout and links</p>}
     <h3>Incidents</h3>
     {!snapshot.incidents.length && <p>No recorded incidents.</p>}
     <ul className="runtime-list">{snapshot.incidents.map(incident => <li key={incident.id}>
-      <div className="runtime-row"><strong>{incident.target.replace("journey:", "Journey · ")}</strong><span>{incident.recovered_at ? "Recovered" : "Open"}</span></div>
+      <div className="runtime-row"><strong>{incident.target.replace("shopify-journey:", "Shopify QA · ").replace("journey:", "Journey · ")}</strong><span>{incident.recovered_at ? "Recovered" : "Open"}</span></div>
       <p>{incident.result.replaceAll("_", " ")} · {clock(incident.opened_at)}</p>
       {incident.acknowledged_at ? <small>Operator acknowledged</small> : <button className="hud-button"
         disabled={!canWrite} onClick={() => acknowledge(incident.id)}>Acknowledge incident</button>}
     </li>)}</ul>
     <h3>Recent checks</h3>
     <ul className="runtime-list">{snapshot.checks.map((check, index) => <li key={index}>
-      <div className="runtime-row"><strong>{check.target.replace("journey:", "Journey · ")} · {check.kind}</strong><span>{check.result.replaceAll("_", " ")}</span></div>
+      <div className="runtime-row"><strong>{check.target.replace("shopify-journey:", "Shopify QA · ").replace("journey:", "Journey · ")} · {check.kind}</strong><span>{check.result.replaceAll("_", " ")}</span></div>
       <small>{check.http_status ?? "No HTTP response"} · {check.latency_ms} ms · {clock(check.checked_at)}</small>
     </li>)}</ul>
   </div>;

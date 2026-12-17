@@ -266,3 +266,52 @@ $env:D2C_REQUIRE_BROWSER_TESTS = "1"
 
 Browser regression tests use an in-memory synthetic storefront, so they exercise
 Chromium interactions without contacting a real shop. CI requires the browser suite.
+
+### Shopify private storefront QA integration
+
+The Shopify development-store worker has a dedicated mode for password-protected
+Shopify-hosted themes, using the public storefront Ajax API rather than a store-owner
+admin browser session. This mode is independent of the generic Playwright journey.
+
+The following configuration uses the QA product verified on the D2C development
+store on December 16, 2026. Run it in the backend PowerShell terminal from the
+repository root:
+
+```powershell
+$env:D2C_WEB_SHOPIFY_JOURNEY = '{"origin":"https://d2c-ops.myshopify.com","staging":true,"product_handle":"d2c-ops-test-product-qa-only","variant_id":"53567452119327"}'
+$storefrontPassword = Read-Host "Customer-facing Shopify storefront password" -AsSecureString
+$env:D2C_WEB_STOREFRONT_PASSWORD = [System.Net.NetworkCredential]::new("", $storefrontPassword).Password
+Remove-Variable storefrontPassword
+.\.venv\Scripts\python.exe -m uvicorn --app-dir services/ops d2c_ops.api:app --host 127.0.0.1 --port 8000
+```
+
+Use the storefront password from Shopify Online Store preferences, rather than
+your Shopify account credentials. The password is needed only for a protected shop.
+If you configured the generic browser journey for this same Shopify store, remove
+that entry from `D2C_WEB_JOURNEYS` to avoid duplicate checks.
+
+Select **Shopify dev store** in the dashboard and open the **Web Application**
+building. Its scheduled QA run records storefront access, homepage and catalog
+navigation, QA product/variant availability, the contents of a fresh anonymous
+cart, checkout availability, and up to five same-origin content links. The
+worker uses Shopify's documented product and cart Ajax APIs, adds exactly one
+unit of the configured QA variant to a verified empty session cart, reads it
+back, and requests checkout without submitting an order. Anonymous session
+cookies are discarded at the end. Checkout errors create an incident and the
+Supervisor requests additional Shopify and backend evidence.
+
+The owner-preview browser verified the homepage, catalog, product, cart insertion
+and removal on the real store. Shopify returned HTTP 403 with a store-not-ready
+message at checkout because selling was locked on the trial. The autonomous
+integration reports that condition as `checkout_unavailable` when it observes the
+same response. Autonomous network execution still requires a correct storefront
+password and outbound public HTTPS connectivity from the backend host. An owner
+preview session is not transferred to the worker. A rejected password pauses
+the next authentication attempts for 15 minutes (restart after correcting the
+password).
+
+The generic browser journey remains available for separately configured staging
+websites. The Shopify-specific journey uses HTML and Ajax evidence from the
+live storefront. It does not render a browser, enter checkout details, or use
+the Shopify Admin API to modify products or order records.
+See [Shopify Ajax Cart API](https://shopify.dev/docs/api/ajax/reference/cart).
