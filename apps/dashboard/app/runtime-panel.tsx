@@ -32,6 +32,7 @@ export type WebSnapshot = {
 };
 
 export type MobileSnapshot = {
+  pending_count?: number;
   configured: boolean;
   source: string;
   checks: {

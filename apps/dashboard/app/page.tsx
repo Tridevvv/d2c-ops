@@ -578,7 +578,7 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
         <button type="button" onClick={() => openQueue("replies")}><span>Reply approvals</span><strong>{runtime ? runtime.approvals : "—"}</strong></button>
       </div>
       <button type="button" className="hud-button" onClick={() => openPanel({ type: "station", id: "web" })}>Open storefront incidents ({runtime?.web?.incidents.filter(incident => !incident.recovered_at && !incident.acknowledged_at).length ?? 0})</button>
-      <button type="button" className="hud-button" onClick={() => openPanel({ type: "station", id: "mobile" })}>Open mobile incidents ({runtime?.mobile?.incidents.filter(incident => !incident.recovered_at && !incident.acknowledged_at).length ?? 0})</button>
+      <button type="button" className="hud-button" onClick={() => openPanel({ type: "station", id: "mobile" })}>Mobile incidents awaiting review ({runtime?.mobile?.pending_count ?? runtime?.mobile?.incidents.filter(incident => !incident.recovered_at && !incident.acknowledged_at).length ?? 0})</button>
       <div className="overview-section-heading"><h3>Agent roster</h3><span>{onlineCount} online</span></div>
       <div className="overview-agents">
         {runtime?.workers.map(worker => <button type="button" key={worker.id}

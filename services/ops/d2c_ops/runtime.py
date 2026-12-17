@@ -357,16 +357,17 @@ class AgentRuntime:
                                    "shopify_scan", parent="supervisor")
             return "Storefront incident recorded; operator review requested and evidence checks dispatched."
         if kind == "mobile_scan":
-            snapshot = self.mobile.scan(tenant, task["id"])
-            for incident in snapshot["incidents"]:
-                if incident["recovered_at"] is None:
-                    self.queue.enqueue(
-                        tenant, f"mobile-incident:{incident['id']}", "supervisor",
-                        "mobile_incident_review", {"incident_id": incident["id"]}, "mobile",
-                    )
+            self.mobile.scan(tenant, task["id"])
+            for incident in self.mobile.open_incidents(tenant):
+                self.queue.enqueue(
+                    tenant, f"mobile-incident:{incident['id']}", "supervisor",
+                    "mobile_incident_review", {"incident_id": incident["id"]}, "mobile",
+                )
             return f"Recorded {len(self.mobile.fixtures.get(tenant, []))} aggregate mobile health observations."
         if kind == "mobile_incident_review":
             incident = self.mobile.incident(tenant, task["payload"]["incident_id"])
+            if incident["recovered_at"] is not None:
+                return "Mobile incident recovered before escalation."
             self.queue.enqueue(
                 tenant, f"mobile-backend:{incident['id']}", "backend",
                 "mobile_evidence_review", {"incident_id": incident["id"]}, "supervisor",
@@ -374,6 +375,8 @@ class AgentRuntime:
             return "Mobile incident reviewed; aggregate evidence sent to Backend Monitoring and operator review requested."
         if kind == "mobile_evidence_review":
             incident = self.mobile.incident(tenant, task["payload"]["incident_id"])
+            if incident["recovered_at"] is not None:
+                return "Mobile incident recovered before backend review."
             return (f"Reviewed {incident['platform']} {incident['app']} {incident['version']} "
                     f"mobile evidence ({incident['result']}); no device identifiers or logs received.")
         if kind == "backend_scan":
