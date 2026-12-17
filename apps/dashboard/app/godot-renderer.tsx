@@ -33,6 +33,7 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<CameraAction>("reset");
   const [failure, setFailure] = useState(false);
+  const [availableDistricts, setAvailableDistricts] = useState<Station[]>([]);
 
   useEffect(() => { inputs.current = { palette, reduced, onDistrict, onReady }; }, [palette, reduced, onDistrict, onReady]);
   useEffect(() => {
@@ -64,17 +65,20 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
       } else if (data.kind === "district" && districtNames.includes(data.id)) {
         inputs.current.onDistrict(data.id);
       } else if (data.kind === "positions" && map.current) {
-        if (districtNames.some(id => !data.markers?.[id])) {
-          fallback();
-          return;
-        }
+        const available = districtNames.filter(id => data.markers?.[id]);
+        setAvailableDistricts(previous =>
+          previous.length === available.length && previous.every((id, index) => id === available[index])
+            ? previous : available);
         for (const id of districtNames) {
           const element = map.current.querySelector<HTMLElement>(`[data-district="${id}"]`);
-          if (element && data.markers?.[id]) place(element, data.markers[id]);
+          if (!element) continue;
+          if (data.markers?.[id]) place(element, data.markers[id]);
+          else element.dataset.onScreen = "false";
         }
         const carriers = map.current.querySelectorAll<HTMLElement>("[data-route-from]");
         carriers.forEach((element, index) => {
           if (data.couriers?.[index]) place(element, data.couriers[index]);
+          else element.dataset.onScreen = "false";
         });
       }
     }
@@ -135,17 +139,26 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
       <button type="button" className="hud-button" onClick={() => cameraAction("closer")} aria-label="Zoom in">+</button>
       <button type="button" className="hud-button" onClick={() => cameraAction("farther")} aria-label="Zoom out">−</button>
       <label className="camera-select"><span>View</span>
-        <select aria-label="Camera view" value={view} onChange={event => cameraAction(event.target.value as CameraAction)}>
+        <select aria-label="Camera view" value={view} onChange={event => {
+          const value = event.target.value;
+          if (value.startsWith("inspect:")) {
+            onDistrict(value.slice("inspect:".length) as Station);
+          } else {
+            cameraAction(value as CameraAction);
+          }
+        }}>
           <option value="reset">City panorama</option>
           <option value="overview">City overview</option>
-          {districtNames.map(id => <option key={id} value={`district:${id}`}>{stations[id].name}</option>)}
+          {availableDistricts.map(id => <option key={id} value={`district:${id}`}>{stations[id].name}</option>)}
+          {districtNames.filter(id => !availableDistricts.includes(id)).map(id =>
+            <option key={id} value={`inspect:${id}`}>Inspect {stations[id].name}</option>)}
         </select>
       </label>
       <button type="button" className="hud-button" onClick={() => cameraAction(view)}>Reset</button>
       <span className="camera-hint">Drag to orbit</span>
     </div>}
     {failure && <div className="godot-fallback" role="status">
-      3D city unavailable or outdated. You can still inspect agents and review cases.
+      3D city unavailable. You can still inspect agents and review cases.
     </div>}
   </>;
 }
