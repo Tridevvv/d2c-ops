@@ -30,6 +30,7 @@ export const stations = {
 } as const;
 
 export type Station = keyof typeof stations;
+export const agentStations = (Object.keys(stations) as Station[]).filter(id => id !== "operator");
 type Route = [Station, Station];
 export type Workload = {
   title: string;
@@ -262,7 +263,7 @@ export default function City(props: CityProps) {
           data-side={spot.x < 30 ? "left" : spot.x > 70 ? "right" : "center"}
           data-active={((hasActive || !!live) && routes.some(route => route.includes(key))) || props.workerStates[key] === "working"}
           data-worker-state={props.workerStates[key]}
-          style={{ ...coordinates(spot), "--station-color": station.color } as CSSProperties}
+          style={{ ...coordinates(spot), "--station-color": station.color, "--fallback-left": `${spot.x}%`, "--fallback-top": `${spot.y}%` } as CSSProperties}
           onClick={() => onStation(key)}>
           <span className={`building-art city-sprite sprite-${station.building}`} aria-hidden="true" />
           <span className="building-sign"><i aria-hidden="true" />{station.name}</span>

@@ -72,8 +72,13 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
         for (const id of districtNames) {
           const element = map.current.querySelector<HTMLElement>(`[data-district="${id}"]`);
           if (!element) continue;
-          if (data.markers?.[id]) place(element, data.markers[id]);
-          else element.dataset.onScreen = "false";
+          if (data.markers?.[id]) {
+            delete element.dataset.exportMissing;
+            place(element, data.markers[id]);
+          } else {
+            element.dataset.exportMissing = "true";
+            element.dataset.onScreen = "true";
+          }
         }
         const carriers = map.current.querySelectorAll<HTMLElement>("[data-route-from]");
         carriers.forEach((element, index) => {

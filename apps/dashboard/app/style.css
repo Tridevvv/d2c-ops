@@ -565,3 +565,19 @@ body { font-family: "Inter Variable", system-ui, sans-serif; }
   .city-playback { bottom: 61px; }
   .camera-tools, .city-dashboard[data-overview-open="true"] .camera-tools { bottom: 108px; }
 }
+
+/* Older exports retain selectable district artwork until their 3D geometry is refreshed. */
+.world-ready .city-building[data-export-missing="true"] {
+  left: var(--fallback-left) !important;
+  top: var(--fallback-top) !important;
+  width: clamp(100px, 12vw, 170px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -75%);
+}
+.world-ready .city-building[data-export-missing="true"] .building-art { display: block; }
+.world-ready .city-building[data-export-missing="true"] .building-sign {
+  position: absolute;
+  bottom: 4%;
+  left: 50%;
+  transform: translateX(-50%);
+}
