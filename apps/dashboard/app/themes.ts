@@ -1,9 +1,9 @@
 export const themes = {
   harbor: {
-    name: "Copper Harbor",
-    colors: ["#0b1823", "#70ebce", "#ffc380"],
-    background: "#081520", ground: "#142b37", tile: "#23434a", street: "#173241",
-    accent: "#59efd1", secondary: "#ffc380", light: "#a8e9ff",
+    name: "Midnight Metro",
+    colors: ["#080e1b", "#64f7d6", "#f6b876"],
+    background: "#060d1b", ground: "#142639", tile: "#233849", street: "#101d2e",
+    accent: "#64f7d6", secondary: "#f6b876", light: "#a6c5ff",
   },
   cobalt: {
     name: "Cobalt District",

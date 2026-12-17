@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import Image from "next/image";
 import City, { stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
 import { themes, type ThemeName } from "./themes";
-import RuntimePanel, { liveHandoff, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
+import RuntimePanel, { liveHandoff, taskName, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
 
 const tenants = {
   northstar: { name: "Northstar Supply", key: "northstar-operator-demo" },
@@ -133,6 +134,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
   const [listRevision, reloadList] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [themesOpen, setThemesOpen] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(true);
   const themeControl = useRef<HTMLDivElement>(null);
   const themeTrigger = useRef<HTMLButtonElement>(null);
   const [autoReplay, setAutoReplay] = useState<string>();
@@ -334,7 +336,12 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
   const stationHistory = panel?.type === "station" && selected
     ? stationWorkloads(panel.id, selected.activity, caseName(selected)) : [];
 
-  return <main className="city-dashboard" data-theme={theme}>
+  const onlineCount = runtimeConnected ? runtime?.workers.filter(worker => worker.status === "working" || worker.status === "idle").length ?? 0 : 0;
+  const workingCount = runtimeConnected ? runtime?.workers.filter(worker => worker.status === "working").length ?? 0 : 0;
+  const runtimeStatus = !runtimeConnected ? "Disconnected" : !runtime?.enabled ? "Paused" : "Connected";
+  const workerNames = Object.fromEntries(runtime?.workers.map(worker => [worker.id, worker.name]) ?? []);
+
+  return <main className="city-dashboard" data-theme={theme} data-overview-open={overviewOpen}>
     <City caseId={selection}
       activity={selected?.activity ?? []} caseName={caseLabel} autoPlay={autoReplay === selection}
       pausedByInspector={drawerOpen} observations={observations} palette={themes[theme]}
@@ -344,10 +351,21 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
       onWorkload={work => openPanel({ type: "workload", work })} />
 
     <header className="city-header">
-      <div className="city-brand"><span className="city-brand-icon" aria-hidden="true">D</span>
-        <div><h1>D2C Ops</h1><span>Agent City</span></div>
+      <div className="city-brand">
+        <Image className="city-logo" src="/brand/d2c-mark.png" alt="" width={48} height={48} priority unoptimized />
+        <div><h1>D2C<span> Ops</span></h1><span>Agent City</span></div>
+      </div>
+      <div className="runtime-header-status" role="status">
+        <span className="runtime-dot" data-connected={runtimeConnected && runtime?.enabled === true} />
+        <span>{runtimeStatus}</span>
+        <span className="header-divider" />
+        <strong>{onlineCount}/{runtime?.workers.length ?? 5}</strong><span>workers online</span>
       </div>
       <div className="city-controls">
+        <button type="button" className="hud-button overview-toggle" aria-expanded={overviewOpen}
+          aria-controls="city-overview" onClick={() => setOverviewOpen(value => !value)}>
+          {overviewOpen ? "Hide overview" : "Show overview"}
+        </button>
         <label className="city-store"><span>Store</span>
           <select aria-label="Store" value={tenant} onChange={event => onTenant(event.target.value as Tenant)}>
             {Object.entries(tenants).map(([id, store]) => <option key={id} value={id}>{store.name}</option>)}
@@ -376,6 +394,39 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
         </button>
       </div>
     </header>
+
+    {overviewOpen && <aside className="city-overview" id="city-overview" aria-label="Live operations overview">
+      <div className="overview-top">
+        <div><span className="overview-caption">Live operations</span><h2>Command center</h2></div>
+        <button type="button" className="overview-collapse" aria-label="Hide operations overview" onClick={() => setOverviewOpen(false)}>−</button>
+      </div>
+      <div className="overview-metrics">
+        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Working</span><strong>{workingCount}</strong></button>
+        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Queued</span><strong>{runtime?.counts.queued ?? 0}</strong></button>
+        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Completed</span><strong>{runtime?.counts.succeeded ?? 0}</strong></button>
+        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Approvals</span><strong>{runtime?.approvals ?? 0}</strong></button>
+      </div>
+      <div className="overview-section-heading"><h3>Agent roster</h3><span>{onlineCount} online</span></div>
+      <div className="overview-agents">
+        {runtime?.workers.map(worker => <button type="button" key={worker.id}
+          className="overview-agent" data-state={workerStates[worker.id]}
+          onClick={() => openPanel({ type: "station", id: worker.id })}>
+          <span className="agent-indicator" style={{ "--agent-color": stations[worker.id].color } as CSSProperties} />
+          <span><strong>{worker.name}</strong><small>{runtimeConnected ? workerSummary(worker) : "Offline"}</small></span>
+          <span className="agent-queued" title="Queued tasks">{worker.queued || ""}</span>
+        </button>)}
+        {!runtime && <p className="overview-empty">Waiting for runtime…</p>}
+      </div>
+      <div className="overview-section-heading"><h3>Recent activity</h3><button type="button" onClick={() => openPanel({ type: "runtime" })}>View all</button></div>
+      <ul className="overview-events">
+        {runtime?.events.slice(0, 3).map(event => <li key={event.id}>
+          <span className="event-marker" data-state={event.status} />
+          <span><strong>{taskName(event.kind)}</strong><small>{workerNames[event.agent] ?? event.agent} · {event.status.replaceAll("_", " ")}</small></span>
+        </li>)}
+        {!runtime?.events.length && <li className="overview-empty">No activity recorded yet.</li>}
+      </ul>
+      <button type="button" className="hud-button overview-open-runtime" onClick={() => openPanel({ type: "runtime" })}>Open live operations <span aria-hidden="true">›</span></button>
+    </aside>}
 
     <div className="city-context">
       <button type="button" className="hud-button runtime-trigger" onClick={() => openPanel({ type: "runtime" })}>

@@ -63,14 +63,14 @@ function createCourier(add: Parts["mesh"], standard: Parts["standard"], shapes: 
   const root = new Group();
   const body = new Group();
   root.add(body);
-  const suit = standard("#1c4356", .55, .32);
-  const metal = standard("#698597", .38, .54);
-  const glow = standard("#9dfcff", .35, .12, 1.6);
+  const suit = standard("#123849", .3, .48);
+  const metal = standard("#a3bfce", .25, .62);
+  const glow = standard("#78f6ff", .25, .12, 2.1);
   const visor = standard("#0c2839", .16, .45);
   const dark = standard("#101a28", .51, .35);
-  const cargo = standard("#eca56b", .46, .42, .2);
+  const cargo = standard("#e69e4e", .32, .48, .4);
   const box = (parent: Group, material: Material, size: number[], pos: number[]) =>
-    add(parent, shapes.box, material, size, pos);
+    add(parent, shapes.shell, material, size, pos);
 
   box(body, suit, [.66, .77, .4], [0, 1.56, 0]);
   box(body, metal, [.5, .15, .42], [0, 1.12, 0]);
@@ -94,6 +94,9 @@ function createCourier(add: Parts["mesh"], standard: Parts["standard"], shapes: 
   box(body, cargo, [.54, .43, .45], [0, 1.46, .48]);
   box(body, glow, [.4, .05, .04], [0, 1.47, .71]);
   box(body, metal, [.08, .44, .48], [0, 1.46, .48]);
+  box(body, glow, [.12, .12, .07], [0, 1.83, .24]);
+  box(body, dark, [.46, .085, .04], [0, 1.64, .71]);
+  root.scale.setScalar(1.38);
   root.visible = false;
   return { root, body, legs };
 }
@@ -132,6 +135,7 @@ function createParts() {
     for (const [material, blocks] of staticParts) {
       const batch = new InstancedMesh(shapes.box, material, blocks.length);
       batch.receiveShadow = true;
+      batch.castShadow = blocks.some(block => block.size[1] > 2.5);
       blocks.forEach(({ size, pos, yaw }, i) => {
         temp.scale.set(size[0], size[1], size[2]);
         temp.position.set(pos[0], pos[1], pos[2]);
@@ -148,26 +152,39 @@ type Parts = ReturnType<typeof createParts>;
 
 function districtsArtwork(scene: Scene, parts: Parts) {
   const { standard, mesh, tile, shapes } = parts;
-  const frame = standard("#86a7b2", .38, .38);
-  const shell = standard("#456473", .42, .24);
-  const dark = standard("#233c4e", .67, .18);
-  const base = standard("#43606c", .67, .17);
-  const window = standard("#f5bd7c", .39, .18, .38);
+  const frame = standard("#a7c4d3", .28, .52);
+  const shell = standard("#35576e", .32, .43);
+  const dark = standard("#111f33", .5, .32);
+  const base = standard("#304a62", .48, .32);
+  const window = standard("#ffcf8d", .3, .25, .75);
   const green = standard("#42856d", .7, .05);
   const targets: Mesh[] = [];
+  const beacons: { district: District; material: MeshStandardMaterial }[] = [];
 
   for (const [name, { x, z, y, signal }] of Object.entries(districts)) {
     const station = new Group();
     station.position.set(x, 0, z);
     scene.add(station);
-    const glow = standard(signal, .34, .18, .84);
+    const glow = standard(signal, .32, .25, .72);
+    const beacon = new MeshStandardMaterial({
+      color: signal, roughness: .2, metalness: .25, emissive: new Color(signal), emissiveIntensity: .48,
+    });
+    beacons.push({ district: name as District, material: beacon });
     const add = (material: Material, size: number[], pos: number[], geometry: BufferGeometry = shapes.box) => {
       const piece = mesh(station, geometry, material, size, pos);
       piece.castShadow = size[1] > .9;
       return piece;
     };
-    add(base, [10.8, .4, 9.8], [0, .18, 0], shapes.shell);
-    add(dark, [9.9, .36, 8.6], [0, .48, 0]);
+    add(dark, [11.7, .22, 10.6], [0, .09, 0], shapes.shell);
+    add(base, [10.85, .42, 9.8], [0, .28, 0], shapes.shell);
+    add(dark, [9.9, .36, 8.6], [0, .58, 0]);
+    add(glow, [8.9, .055, .075], [0, .48, -4.65]);
+    add(glow, [8.9, .055, .075], [0, .48, 4.65]);
+    for (const side of [-1, 1]) {
+      add(base, [.45, .6, .45], [side * 4.45, .89, 3.93], shapes.round);
+      add(beacon, [.53, .25, .53], [side * 4.45, 1.31, 3.93], shapes.round);
+      add(frame, [1.2, .12, 1.2], [side * 4.45, .57, 3.93], shapes.shell);
+    }
     for (const side of [-1, 1]) {
       add(glow, [.055, .035, 7.9], [side * 5.12, .39, 0]);
       add(green, [1.1, .62, 1.2], [side * 4.3, .94, 2.8], shapes.sphere);
@@ -190,6 +207,11 @@ function districtsArtwork(scene: Scene, parts: Parts) {
         add(glow, [5.16, .11, 5.16], [0, 12.6, 0], shapes.round);
         add(frame, [2.25, 2.6, 2.25], [0, 13.5, 0], shapes.cone);
         add(glow, [.19, 2.4, .19], [0, 15.15, 0], shapes.round);
+        add(beacon, [.55, .55, .55], [0, 16.42, 0], shapes.sphere);
+        for (const side of [-1, 1]) {
+          const fin = add(frame, [.22, 8.3, .32], [side * 2.15, 7.3, -.15]);
+          fin.rotation.z = side * .12;
+        }
         break;
       }
       case "shopify": {
@@ -200,6 +222,10 @@ function districtsArtwork(scene: Scene, parts: Parts) {
           brace.rotation.y = Math.PI / 2;
         }
         add(glow, [7.6, .12, .11], [0, 4.43, 2.15]);
+        add(frame, [7.95, .17, 5.6], [0, 4.55, -.55], shapes.shell);
+        for (const side of [-1, 1]) {
+          add(glow, [.12, 3.15, 4.25], [side * 3.94, 2.65, -.5]);
+        }
         for (let pane = -3; pane <= 3; pane++) {
           add(window, [.68, 2.55, .13], [pane * .99, 2.55, 2.16]);
           add(frame, [.07, 2.65, .22], [pane * .99 + .42, 2.55, 2.19]);
@@ -223,6 +249,8 @@ function districtsArtwork(scene: Scene, parts: Parts) {
           add(frame, [.16, 1.7, .16], [side * 2.27, height + 1.1, -.77], shapes.round);
         }
         add(shell, [2.05, 4, 4.5], [0, 2.5, -.35]);
+        add(frame, [4.9, .35, 2.45], [0, 6.9, -.3], shapes.shell);
+        add(glow, [4.6, .13, .13], [0, 7.04, .94]);
         add(glow, [1.3, .48, .15], [0, 3.16, 1.95]);
         break;
       }
@@ -236,6 +264,10 @@ function districtsArtwork(scene: Scene, parts: Parts) {
           for (let slat = 0; slat < 5; slat++) add(frame, [1.55, .06, .2], [bay * 2.78, 1 + slat * .32, 2.16]);
         }
         add(frame, [7.8, .35, 1.22], [0, .73, 3.05]);
+        for (const side of [-1, 1]) {
+          add(dark, [1.45, .3, 2.55], [side * 2.1, 5.82, -.8], shapes.shell);
+          add(glow, [1.35, .035, 2.43], [side * 2.1, 5.99, -.8]);
+        }
         for (let crate = -2; crate <= 2; crate++) add(window, [.66, .47 + Math.abs(crate) * .11, .64], [crate * 1.1, 1.05, 3.3]);
         for (const side of [-1, 1]) add(glow, [.09, .12, 4.3], [side * 4.28, 3.8, -.89]);
         break;
@@ -254,6 +286,10 @@ function districtsArtwork(scene: Scene, parts: Parts) {
         add(dark, [2.7, .3, .55], [0, 9.45, .04]);
         add(dark, [1.8, .3, .55], [-.38, 8.8, .04]);
         add(glow, [1.8, 2.1, .18], [0, 1.58, 2.53]);
+        for (const side of [-1, 1]) {
+          add(frame, [.26, 7.35, .3], [side * 3.58, 4.16, 2.54]);
+          add(glow, [.075, 6.85, .08], [side * 3.58, 4.26, 2.71]);
+        }
         break;
       }
       case "operator": {
@@ -287,17 +323,17 @@ function districtsArtwork(scene: Scene, parts: Parts) {
       tile(glow, [.15, .12, .15], [x + offset, 1.03, z + 4.9]);
     }
   }
-  return targets;
+  return { targets, beacons };
 }
 
 export function buildWorld(theme: Theme) {
   const scene = new Scene();
-  const fog = new Fog(theme.background, 88, 173);
+  const fog = new Fog(theme.background, 78, 176);
   scene.fog = fog;
   scene.background = new Color(theme.background);
   const parts = createParts();
   const { shapes, standard, tile, mesh } = parts;
-  const ground = new MeshStandardMaterial({ color: theme.ground, roughness: .84, metalness: .25 });
+  const ground = new MeshStandardMaterial({ color: theme.ground, roughness: .64, metalness: .32 });
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d");
@@ -315,65 +351,118 @@ export function buildWorld(theme: Theme) {
   }
   const tileMap = new CanvasTexture(canvas);
   tileMap.wrapS = tileMap.wrapT = RepeatWrapping;
-  const paving = new MeshStandardMaterial({ color: theme.tile, roughness: .66, metalness: .18, map: tileMap });
+  const paving = new MeshStandardMaterial({ color: theme.tile, roughness: .48, metalness: .29, map: tileMap });
   const streetMat = new MeshStandardMaterial({ color: theme.street, roughness: .55, side: DoubleSide });
   const edge = new MeshBasicMaterial({ color: theme.accent, side: DoubleSide });
-  const coldEdge = new MeshBasicMaterial({ color: "#375c68", side: DoubleSide });
+  const coldEdge = new MeshBasicMaterial({ color: "#3b596e", side: DoubleSide });
   const damp = standard("#0c232e", .45, .5);
-  const skyline = [standard("#254152", .58, .17), standard("#354f66", .49, .22),
-    standard("#335654", .42, .22), standard("#4c4a59", .6, .16)];
-  const lit = standard("#89cde3", .47, .15, .42);
-  const amber = standard("#d0a174", .48, .1, .5);
+  const skyline = [standard("#1d354e", .32, .49), standard("#344e73", .34, .45),
+    standard("#234d56", .29, .49), standard("#37405f", .38, .44)];
+  const lit = standard("#75cfff", .29, .18, .85);
+  const amber = standard("#f6b876", .35, .17, .72);
+  const cool = standard("#385077", .38, .28);
+  const darkGlass = standard("#0a1d35", .23, .43);
+  const terrace = standard("#1b3348", .55, .22);
+  const water = standard("#102b48", .2, .55);
+  const greenery = standard("#235b52", .67, .03);
+  const foliage = standard("#398b70", .58, .05);
 
+  tile(water, [360, 1.4, 360], [0, -4.2, 0]);
+  tile(damp, [117, 1.65, 95], [0, -2.7, 0]);
+  tile(cool, [111, .68, 89], [0, -1.54, 0]);
   tile(ground, [106, 1.1, 83], [0, -.57, 0]);
-  tile(damp, [360, 1.4, 360], [0, -2.6, 0]);
+  for (const side of [-1, 1]) {
+    tile(lit, [105, .12, .12], [0, -1.16, side * 44]);
+    tile(lit, [.12, .12, 88], [side * 55, -1.16, 0]);
+    tile(terrace, [105, .2, 1.4], [0, -.66, side * 42.2]);
+  }
   for (let x = -48; x < 48; x += 8) {
     for (let z = -39; z < 40; z += 7) tile(paving, [7.94, .05, 6.94], [x, 0, z]);
   }
-  for (let x = -62; x <= 61; x += 6.4) {
-    for (let z = -58; z <= 59; z += 6.8) {
+  for (let x = -62; x <= 61; x += 7.8) {
+    for (let z = -58; z <= 59; z += 8.7) {
       if (Math.abs(x) < 44 && Math.abs(z) < 37) continue;
       if (Math.abs(x) > 57 && z > 28) continue;
       const offset = Math.abs(Math.sin(x * 1.41 + z * .6));
       const variation = Math.abs(Math.cos(x * .73 - z * 1.55));
-      const h = 1.2 + offset * (z < 15 ? (variation > .76 ? 18 : 11) : 3.2);
-      const width = 2.3 + variation * 2.65;
-      const depth = 2.7 + offset * 1.9;
+      const h = 2.4 + offset * (z < 15 ? (variation > .64 ? 26 : 15) : 4.1);
+      const width = 3.0 + variation * 3.2;
+      const depth = 3.0 + offset * 2.5;
       const structure = skyline[Math.min(3, Math.floor(variation * 4))];
-      tile(structure, [width, h, depth], [x, h / 2 - 1.6, z]);
-      tile(damp, [width + .18, .16, depth + .18], [x, h - 1.53, z]);
-      tile(structure, [width * .53, .45, depth * .58], [x - .3, h - 1.3, z]);
+      const baseY = -1.6;
+      const top = baseY + h;
+      tile(terrace, [width + .85, .28, depth + .85], [x, baseY + .14, z]);
+      tile(structure, [width, h, depth], [x, baseY + h / 2, z]);
+      tile(darkGlass, [width * .76, Math.max(.4, h - 1), .1], [x, baseY + h / 2, z + depth / 2 + .02]);
+      tile(damp, [width + .18, .20, depth + .18], [x, top + .03, z]);
+      if (variation > .5 && h > 8) {
+        tile(structure, [width * .66, 2.1, depth * .64], [x - .3, top + 1.07, z]);
+        tile(cool, [width * .7, .19, depth * .68], [x - .3, top + 2.18, z]);
+      } else {
+        tile(structure, [width * .53, .45, depth * .58], [x - .3, top + .3, z]);
+      }
+      for (const side of [-1, 1]) {
+        tile(cool, [.11, h, .16], [x + side * width * .43, baseY + h / 2, z + depth / 2 + .06]);
+      }
       if (variation > .71) {
         tile(amber, [.1, 1.15, .1], [x - .3, h - .51, z]);
         tile(lit, [width * .65, .09, .08], [x, h - 1.32, z + depth / 2]);
       }
-      for (let floor = .3; floor < h - 1.8; floor += 1.2) {
-        const glass = (Math.sin(floor * 2.1 + x) > 0.25) ? amber : lit;
-        tile(glass, [width * .65, .075, .08], [x, floor, z + depth / 2]);
-        if (variation > .35) tile(glass, [.08, .075, depth * .7], [x + width / 2, floor, z]);
+      for (let floor = .3; floor < h - 1.8; floor += 1.25) {
+        const glass = (Math.sin(floor * 2.1 + x) > .55) ? amber : lit;
+        const bandY = baseY + floor + .8;
+        tile(cool, [width * .8, .08, .07], [x, bandY, z + depth / 2 + .09]);
+        for (const pane of [-1, 0, 1]) {
+          if (Math.cos(x * .6 + z + floor * 1.8 + pane) > -.28) {
+            tile(glass, [width * .16, .32, .08], [x + pane * width * .24, bandY + .3, z + depth / 2 + .09]);
+          }
+        }
+        if (variation > .35) tile(glass, [.08, .14, depth * .62], [x + width / 2, bandY + .3, z]);
       }
     }
   }
-  for (const [x, z] of [[-33, -24], [-30, 22], [5, 29], [25, -27], [35, -6], [-5, 0]]) {
-    tile(damp, [3.8, .24, 2.4], [x, .13, z]);
+  for (const [x, z] of [[-33, -24], [-30, 22], [5, 29], [25, -27], [35, -6], [-5, 0], [-24, 34], [27, 31]]) {
+    tile(terrace, [5.4, .23, 3.8], [x, .15, z]);
+    tile(greenery, [4.9, .10, 3.3], [x, .32, z]);
+    for (const side of [-1, 1]) {
+      tile(damp, [1.9, .10, .28], [x, .4, z + side * 1.35]);
+      tile(cool, [1.9, .32, .28], [x, .56, z + side * 1.35]);
+      tile(cool, [.1, 1.55, .1], [x + side * 2.15, 1.03, z - .9]);
+      tile(lit, [.32, .14, .32], [x + side * 2.15, 1.83, z - .9]);
+    }
     for (let plant = -1; plant <= 1; plant++) {
-      mesh(scene, shapes.sphere, standard("#3b7667", .8), [1.2, .78, 1.28],
-        [x + plant * 1.1, .54 + Math.abs(plant) * -.11, z]);
+      const scale = plant === 0 ? 1.2 : .88;
+      mesh(scene, shapes.round, standard("#665044", .78), [.18, .86, .18], [x + plant * 1.5, .76, z]);
+      mesh(scene, shapes.sphere, foliage, [1.4 * scale, 1.45 * scale, 1.2 * scale],
+        [x + plant * 1.5, 1.48, z]);
+    }
+  }
+  // Street lamps along the city perimeter, separated from operational traffic.
+  for (const z of [-33, 35]) {
+    for (let x = -43; x <= 43; x += 8.5) {
+      tile(cool, [.15, 2.25, .15], [x, 1.17, z]);
+      tile(cool, [.62, .12, .12], [x + .24, 2.29, z]);
+      tile(amber, [.36, .12, .3], [x + .48, 2.2, z]);
     }
   }
 
-  const districtsToPick = districtsArtwork(scene, parts);
+  const { targets: districtsToPick, beacons } = districtsArtwork(scene, parts);
   const roadModels = routes.map((route) => {
     const curve = street(route);
-    scene.add(new Mesh(ribbon(curve, 3.55, .14), coldEdge));
-    scene.add(new Mesh(ribbon(curve, 3.16, .154), streetMat));
+    scene.add(new Mesh(ribbon(curve, 3.8, .14), coldEdge));
+    scene.add(new Mesh(ribbon(curve, 3.35, .154), streetMat));
     const highlight = new Mesh(ribbon(curve, 3.68, .149), edge);
     highlight.visible = false;
     scene.add(highlight);
-    for (let i = 2; i < 26; i++) {
-      const pt = curve.getPointAt(i / 27);
-      const tangent = curve.getTangentAt(i / 27);
-      tile(i % 4 === 0 ? amber : lit, [.075, .014, .79], [pt.x, .175, pt.z], Math.atan2(tangent.x, tangent.z));
+    for (let i = 2; i < 18; i++) {
+      const pt = curve.getPointAt(i / 19);
+      const tangent = curve.getTangentAt(i / 19);
+      tile(i % 4 === 0 ? amber : lit, [.085, .014, .74], [pt.x, .175, pt.z], Math.atan2(tangent.x, tangent.z));
+      const side = new Vector3(-tangent.z, 0, tangent.x).multiplyScalar(1.68);
+      if (i % 2 === 0) {
+        tile(lit, [.22, .045, .22], [pt.x + side.x, .19, pt.z + side.z]);
+        tile(lit, [.22, .045, .22], [pt.x - side.x, .19, pt.z - side.z]);
+      }
     }
     return { route, curve, highlight };
   });
@@ -385,17 +474,17 @@ export function buildWorld(theme: Theme) {
   });
 
   parts.flush(scene);
-  const ambient = new HemisphereLight(theme.light, "#3c5162", 2.25);
-  const key = new DirectionalLight("#ffdeb5", 2.25);
+  const ambient = new HemisphereLight(theme.light, "#18253d", 1.22);
+  const key = new DirectionalLight("#ffe0bc", 2.65);
   key.position.set(17, 38, 20);
   key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.mapSize.set(2048, 2048);
   Object.assign(key.shadow.camera, { left: -49, right: 49, top: 40, bottom: -40, near: 1, far: 90 });
   key.shadow.bias = -.001;
   key.shadow.normalBias = .075;
-  const fill = new DirectionalLight(theme.accent, .65);
+  const fill = new DirectionalLight(theme.accent, .9);
   fill.position.set(-28, 12, -18);
-  scene.add(ambient, key, fill, new AmbientLight("#c1d7fc", .32));
+  scene.add(ambient, key, fill, new AmbientLight("#9fbfff", .22));
 
   function applyTheme(palette: Theme) {
     (scene.background as Color).set(palette.background);
@@ -407,7 +496,7 @@ export function buildWorld(theme: Theme) {
     fill.color.set(palette.accent);
     ambient.color.set(palette.light);
   }
-  return { scene, districtsToPick, roadModels, couriers, applyTheme, tileMap };
+  return { scene, districtsToPick, roadModels, couriers, beacons, applyTheme, tileMap };
 }
 
 export function districtMarker(id: District) {
