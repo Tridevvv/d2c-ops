@@ -346,8 +346,12 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
     @app.get("/runtime")
     def runtime_status(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
         runtime = request.app.state.runtime
-        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, runtime.web.configured(actor.tenant))
+        snapshot = runtime.queue.snapshot(
+            actor.tenant, runtime.enabled, runtime.shopify is not None,
+            runtime.web.configured(actor.tenant), runtime.mobile.configured(actor.tenant),
+        )
         snapshot["web"] = runtime.web.snapshot(actor.tenant)
+        snapshot["mobile"] = runtime.mobile.snapshot(actor.tenant)
         return snapshot
 
     @app.post("/runtime/tasks/{task_id}/retry")
@@ -356,8 +360,12 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
         if not runtime.enabled:
             raise HTTPException(409, "The agent runtime is disabled.")
         runtime.queue.retry(actor.tenant, task_id)
-        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, runtime.web.configured(actor.tenant))
+        snapshot = runtime.queue.snapshot(
+            actor.tenant, runtime.enabled, runtime.shopify is not None,
+            runtime.web.configured(actor.tenant), runtime.mobile.configured(actor.tenant),
+        )
         snapshot["web"] = runtime.web.snapshot(actor.tenant)
+        snapshot["mobile"] = runtime.mobile.snapshot(actor.tenant)
         return snapshot
 
     @app.get("/web-monitor")
@@ -367,6 +375,16 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
     @app.post("/web-monitor/incidents/{incident_id}/acknowledge")
     def acknowledge_web_incident(incident_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
         monitor = request.app.state.runtime.web
+        monitor.acknowledge(actor.tenant, incident_id, actor.name)
+        return monitor.snapshot(actor.tenant)
+
+    @app.get("/mobile-monitor")
+    def mobile_monitor(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
+        return request.app.state.runtime.mobile.snapshot(actor.tenant)
+
+    @app.post("/mobile-monitor/incidents/{incident_id}/acknowledge")
+    def acknowledge_mobile_incident(incident_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
+        monitor = request.app.state.runtime.mobile
         monitor.acknowledge(actor.tenant, incident_id, actor.name)
         return monitor.snapshot(actor.tenant)
 

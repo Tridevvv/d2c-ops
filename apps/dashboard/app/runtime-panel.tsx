@@ -31,8 +31,23 @@ export type WebSnapshot = {
   incidents: { id: string; target: string; kind: string; result: string; opened_at: number; recovered_at: number | null; acknowledged_at: number | null }[];
 };
 
+export type MobileSnapshot = {
+  configured: boolean;
+  source: string;
+  checks: {
+    app: string; platform: "android" | "ios"; version: string; source: string; result: string;
+    crash_count: number | null; api_failures: number | null; p95_latency_ms: number | null;
+    availability_percent: number | null; observed_at: number; checked_at: number;
+  }[];
+  incidents: {
+    id: string; app: string; platform: "android" | "ios"; version: string; result: string;
+    opened_at: number; recovered_at: number | null; acknowledged_at: number | null; acknowledged_by: string | null;
+  }[];
+};
+
 export type RuntimeSnapshot = {
   web?: WebSnapshot;
+  mobile?: MobileSnapshot;
   enabled: boolean;
   workers: Worker[];
   counts: Partial<Record<TaskStatus, number>>;
@@ -55,6 +70,9 @@ export type RuntimeSnapshot = {
 const taskNames: Record<string, string> = {
   web_scan: "Check storefront endpoints",
   web_incident_review: "Escalate storefront incident",
+  mobile_scan: "Check Android and iOS health",
+  mobile_incident_review: "Review mobile incident",
+  mobile_evidence_review: "Review mobile evidence",
   supervisor_scan: "Review pending work",
   shopify_scan: "Read recent Shopify orders",
   backend_scan: "Check local case storage",
@@ -166,6 +184,41 @@ export function WebMonitorPanel({ snapshot, canWrite, acknowledge }: {
     <ul className="runtime-list">{snapshot.checks.map((check, index) => <li key={index}>
       <div className="runtime-row"><strong>{check.target.replace("shopify-journey:", "Shopify QA · ").replace("journey:", "Journey · ")} · {check.kind}</strong><span>{check.result.replaceAll("_", " ")}</span></div>
       <small>{check.http_status ?? "No HTTP response"} · {check.latency_ms} ms · {clock(check.checked_at)}</small>
+    </li>)}</ul>
+  </div>;
+}
+
+export function MobileMonitorPanel({ snapshot, canWrite, acknowledge }: {
+  snapshot?: MobileSnapshot; canWrite: boolean; acknowledge: (id: string) => void;
+}) {
+  if (!snapshot) return <p>Waiting for mobile monitoring history…</p>;
+  return <div className="runtime-panel">
+    <h3>Android and iOS health</h3>
+    <p>{snapshot.configured
+      ? `${snapshot.source.replaceAll("_", " ")} · no device identifiers or log payloads are collected.`
+      : "No mobile telemetry fixture is configured for this store."}</p>
+    <h3>Incidents</h3>
+    {!snapshot.incidents.length && <p>No recorded mobile incidents.</p>}
+    <ul className="runtime-list">{snapshot.incidents.map(incident => <li key={incident.id}>
+      <div className="runtime-row">
+        <strong>{incident.app} · {incident.platform === "ios" ? "iOS" : "Android"} · {incident.version}</strong>
+        <span>{incident.recovered_at ? "Recovered" : "Open"}</span>
+      </div>
+      <p>{incident.result.replaceAll("_", " ")} · {clock(incident.opened_at)}</p>
+      {incident.acknowledged_at ? <small>Operator acknowledged</small> : <button className="hud-button"
+        disabled={!canWrite} onClick={() => acknowledge(incident.id)}>Acknowledge incident</button>}
+    </li>)}</ul>
+    <h3>Recent aggregate observations</h3>
+    {!snapshot.checks.length && <p>No mobile observations recorded.</p>}
+    <ul className="runtime-list">{snapshot.checks.map((check, index) => <li key={`${check.app}-${check.platform}-${check.version}-${index}`}>
+      <div className="runtime-row">
+        <strong>{check.app} · {check.platform === "ios" ? "iOS" : "Android"} · {check.version}</strong>
+        <span>{check.result.replaceAll("_", " ")}</span>
+      </div>
+      {check.result === "unavailable"
+        ? <p>Telemetry source unavailable · {clock(check.observed_at)}</p>
+        : <p>{check.crash_count} crashes · {check.api_failures} API failures · p95 {check.p95_latency_ms} ms · {check.availability_percent}% availability</p>}
+      <small>{check.source.replaceAll("_", " ")} · source observation {clock(check.observed_at)}</small>
     </li>)}</ul>
   </div>;
 }

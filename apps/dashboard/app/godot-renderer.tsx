@@ -13,7 +13,7 @@ type Props = {
   onReady: (value: boolean) => void;
 };
 type Position = { x?: number; y?: number; visible: boolean };
-const districtNames: Station[] = ["supervisor", "shopify", "backend", "order", "support", "operator"];
+const districtNames: Station[] = ["supervisor", "shopify", "backend", "order", "support", "mobile", "operator"];
 
 function place(element: HTMLElement, point: Position) {
   element.dataset.onScreen = String(point.visible);
