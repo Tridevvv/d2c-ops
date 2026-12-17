@@ -93,9 +93,20 @@ credential. To enable model-generated wording, choose an OpenAI model available
 to your API project and set these variables in the backend PowerShell window:
 
 ```powershell
+$env:D2C_SUPPORT_PROVIDER = "openai"
 $env:D2C_SUPPORT_MODEL = Read-Host "OpenAI model ID"
 $supportKey = Read-Host "OpenAI API key" -AsSecureString
 $env:D2C_SUPPORT_OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", $supportKey).Password
+Remove-Variable supportKey
+```
+
+Alternatively, select Groq and configure a Groq API key in the same terminal:
+
+```powershell
+$env:D2C_SUPPORT_PROVIDER = "groq"
+$env:D2C_SUPPORT_MODEL = "openai/gpt-oss-20b"
+$supportKey = Read-Host "Groq API key" -AsSecureString
+$env:D2C_SUPPORT_GROQ_API_KEY = [System.Net.NetworkCredential]::new("", $supportKey).Password
 Remove-Variable supportKey
 ```
 
