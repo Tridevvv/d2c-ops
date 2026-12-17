@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { Station } from "./city";
+import { stations, type Station } from "./city";
 import type { Theme } from "./themes";
 
-type CameraAction = "reset" | "closer" | "farther";
+type CameraAction = "reset" | "closer" | "farther" | "overview" | `district:${Station}`;
 type Props = {
   map: RefObject<HTMLElement | null>;
   palette: Theme;
@@ -31,6 +31,7 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
   const lastPayload = useRef("");
   const [exportAvailable, setExportAvailable] = useState(false);
   const [ready, setReady] = useState(false);
+  const [view, setView] = useState<CameraAction>("reset");
   const [failure, setFailure] = useState(false);
 
   useEffect(() => { inputs.current = { palette, reduced, onDistrict, onReady }; }, [palette, reduced, onDistrict, onReady]);
@@ -115,6 +116,7 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
   }, [map]);
 
   function cameraAction(action: CameraAction) {
+    if (action !== "closer" && action !== "farther") setView(action);
     command.current = { id: command.current.id + 1, action };
   }
 
@@ -126,11 +128,18 @@ export default function GodotRenderer({ map, palette, reduced, onDistrict, onRea
     {ready && <div className="camera-tools" aria-label="3D camera controls">
       <button type="button" className="hud-button" onClick={() => cameraAction("closer")} aria-label="Zoom in">+</button>
       <button type="button" className="hud-button" onClick={() => cameraAction("farther")} aria-label="Zoom out">−</button>
-      <button type="button" className="hud-button" onClick={() => cameraAction("reset")}>Reset view</button>
-      <span className="camera-hint">Drag to orbit · Godot</span>
+      <label className="camera-select"><span>View</span>
+        <select aria-label="Camera view" value={view} onChange={event => cameraAction(event.target.value as CameraAction)}>
+          <option value="reset">City panorama</option>
+          <option value="overview">City overview</option>
+          {districtNames.map(id => <option key={id} value={`district:${id}`}>{stations[id].name}</option>)}
+        </select>
+      </label>
+      <button type="button" className="hud-button" onClick={() => cameraAction(view)}>Reset</button>
+      <span className="camera-hint">Drag to orbit</span>
     </div>}
     {failure && <div className="godot-fallback" role="status">
-      Godot preview unavailable. Export the city with <code>npm run godot:export</code> and refresh.
+      3D city unavailable. You can still inspect agents and review cases.
     </div>}
   </>;
 }

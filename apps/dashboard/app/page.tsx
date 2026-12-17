@@ -37,6 +37,7 @@ type CaseRow = {
   incident_ref: string | null;
   affected_order_count: number;
   shopify_order_id: string | null;
+  support_reply_pending?: number;
 };
 type Detail = CaseRow & {
   activity: Activity[];
@@ -145,7 +146,7 @@ function caseName(row: CaseRow) {
 }
 
 type Panel =
-  | { type: "queue" | "operations" | "case" | "runtime" | "security" }
+  | { type: "queue" | "operations" | "case" | "runtime" | "security" | "help" }
   | { type: "station"; id: Station }
   | { type: "workload"; work: Workload };
 
@@ -235,6 +236,15 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
   const [listRevision, reloadList] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [themesOpen, setThemesOpen] = useState(false);
+  const [queueFilter, setQueueFilter] = useState<"all" | "attention" | "replies">("all");
+  const [guideVisible, setGuideVisible] = useState(false);
+  useEffect(() => {
+    try { setGuideVisible(window.localStorage.getItem("d2c-guide-seen") !== "yes"); } catch { setGuideVisible(true); }
+  }, []);
+  function dismissGuide() {
+    setGuideVisible(false);
+    try { window.localStorage.setItem("d2c-guide-seen", "yes"); } catch { /* Optional preference. */ }
+  }
   const [overviewOpen, setOverviewOpen] = useState(true);
   const themeControl = useRef<HTMLDivElement>(null);
   const themeTrigger = useRef<HTMLButtonElement>(null);
@@ -442,7 +452,16 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
       .filter(Boolean).join(" · ");
   }
   const caseLabel = selected ? caseName(selected) : undefined;
-  const panelTitle = panel?.type === "station" ? stations[panel.id].name
+  const needsAttention = (row: CaseRow) => row.status === "awaiting_approval" || row.status === "manual_review" || !!row.support_reply_pending;
+  const attentionCount = cases.filter(needsAttention).length;
+  const replyCount = cases.filter(row => row.support_reply_pending).length;
+  const visibleCases = cases.filter(row => queueFilter === "all" ||
+    (queueFilter === "replies" ? !!row.support_reply_pending : needsAttention(row)));
+  function openQueue(filter: "all" | "attention" | "replies" = "all") {
+    setQueueFilter(filter);
+    openPanel({ type: "queue" });
+  }
+  const panelTitle = panel?.type === "help" ? "Getting started" : panel?.type === "station" ? stations[panel.id].name
     : panel?.type === "workload" ? panel.work.title
     : panel?.type === "security" ? "Security audit"
     : panel?.type === "runtime" ? "Live agent operations"
@@ -479,6 +498,7 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
         <strong>{onlineCount}/{runtime?.workers.length ?? 5}</strong><span>workers online</span>
       </div>
       <div className="city-controls">
+        <button type="button" className="hud-button" onClick={() => openPanel({ type: "help" })}>Help</button>
         <button type="button" className="hud-button overview-toggle" aria-expanded={overviewOpen}
           aria-controls="city-overview" onClick={() => setOverviewOpen(value => !value)}>
           {overviewOpen ? "Hide overview" : "Show overview"}
@@ -520,14 +540,18 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
 
     {overviewOpen && <aside className="city-overview" id="city-overview" aria-label="Live operations overview">
       <div className="overview-top">
-        <div><span className="overview-caption">Live operations</span><h2>Command center</h2></div>
+        <div><h2>Operations</h2><span className="overview-caption">{isShopify ? "Shopify store" : "Simulation workspace"}</span></div>
         <button type="button" className="overview-collapse" aria-label="Hide operations overview" onClick={() => setOverviewOpen(false)}>−</button>
       </div>
+      <button className="attention-button" type="button" onClick={() => openQueue("attention")}>
+        <span><strong>{loading ? "—" : attentionCount}</strong> {attentionCount === 1 ? "case needs attention" : "cases need attention"}</span>
+        <span aria-hidden="true">›</span>
+      </button>
       <div className="overview-metrics">
         <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Working</span><strong>{workingCount}</strong></button>
-        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Queued</span><strong>{runtime?.counts.queued ?? 0}</strong></button>
-        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Completed</span><strong>{runtime?.counts.succeeded ?? 0}</strong></button>
-        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Approvals</span><strong>{runtime?.approvals ?? 0}</strong></button>
+        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Queued</span><strong>{runtime ? runtime.counts.queued ?? 0 : "—"}</strong></button>
+        <button type="button" onClick={() => openPanel({ type: "runtime" })}><span>Completed</span><strong>{runtime ? runtime.counts.succeeded ?? 0 : "—"}</strong></button>
+        <button type="button" onClick={() => openQueue("replies")}><span>Reply approvals</span><strong>{runtime ? runtime.approvals : "—"}</strong></button>
       </div>
       <div className="overview-section-heading"><h3>Agent roster</h3><span>{onlineCount} online</span></div>
       <div className="overview-agents">
@@ -551,14 +575,23 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
       <button type="button" className="hud-button overview-open-runtime" onClick={() => openPanel({ type: "runtime" })}>Open live operations <span aria-hidden="true">›</span></button>
     </aside>}
 
+    {guideVisible && !drawerOpen && <section className="first-visit" aria-label="Welcome to D2C Ops">
+      <button className="guide-dismiss" type="button" aria-label="Dismiss welcome" onClick={dismissGuide}>×</button>
+      <h2>Your store, in one place.</h2>
+      <p>Agents inspect orders and prepare actions. Pick an agent to see its work, or open cases that need your review.</p>
+      <div className="guide-actions">
+        <button className="hud-button hud-highlight" type="button" onClick={() => { dismissGuide(); openPanel({ type: "help" }); }}>Get started</button>
+        <button className="hud-button" type="button" onClick={dismissGuide}>Explore city</button>
+      </div>
+    </section>}
     <div className="city-context">
       <button type="button" className="hud-button runtime-trigger" onClick={() => openPanel({ type: "runtime" })}>
         <span className="runtime-dot" data-connected={runtimeConnected && runtime?.enabled === true} />
         Live agents <strong>{runtimeConnected ? runtime?.workers.filter(worker => worker.status === "working" || worker.status === "idle").length ?? 0 : "—"}</strong>
         <small>{runtimeConnected ? "online" : "offline"}</small>
       </button>
-      <button type="button" className="hud-button" onClick={() => openPanel({ type: "queue" })}>
-        Case queue <span className="hud-count">{cases.length}</span>
+      <button type="button" className="hud-button" onClick={() => openQueue()}>
+        Cases <span className="hud-count">{cases.length}</span>
       </button>
       {selected && <button type="button" className="hud-button selected-case"
         onClick={() => openPanel({ type: "case" })}><strong>{caseLabel}</strong><Badge status={selected.status} /></button>}
@@ -577,6 +610,16 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
           onClick={() => setPanel(null)}>Close</button>
       </div>
       <div className="drawer-body">
+        {panel.type === "help" && <div className="help-content">
+          <p>D2C Ops brings order monitoring, issue triage and customer support into one workspace. Choose a store first.</p>
+          <section><h3>1. See what agents are doing</h3><p>Open live operations to check worker health, responsibilities, task history and failures. Idle means the worker is available for new work.</p>
+            <button className="hud-button" onClick={() => setPanel({ type: "runtime" })}>View live operations</button></section>
+          <section><h3>2. Inspect orders</h3><p>{isShopify ? "Inspect an order by its numeric Shopify ID. The read-only Shopify agent checks recorded fulfillment evidence." : "Run a synthetic order scenario to see how agents collaborate. This store uses simulated order data."}</p>
+            {canWrite && <button className="hud-button" onClick={() => setPanel({ type: "operations" })}>{isShopify ? "Inspect order" : "Try a simulation"}</button>}</section>
+          <section><h3>3. Review actions</h3><p>Open cases to see agent findings, proposed tickets and customer reply drafts. Operators can approve or reject them. Reply delivery is manual.</p>
+            <button className="hud-button" onClick={() => openQueue("attention")}>Find cases needing attention</button></section>
+          <section><h3>Explore Agent City</h3><p>Drag to orbit, use the zoom buttons, or choose a district in the camera controls for a close-up. Select a building to inspect its work. Moving couriers represent recorded handoffs; case replay shows history.</p></section>
+        </div>}
         {panel.type === "security" && <div className="runtime-panel">
           <p>Signed in as {session.username} · {session.stores[tenant]}</p>
           <h3>Recent security events</h3>
@@ -612,15 +655,33 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
 
         {panel.type === "queue" && <div className="queue">
           {loading && <p>Loading cases…</p>}
-          {!loading && !cases.length && <p>No cases to review.</p>}
-          <ul>{cases.map(row => <li key={row.id}><button type="button" aria-pressed={row.id === selection}
-            onClick={() => { setReason(""); setAutoReplay(undefined); setSelection(row.id); setPanel(null); }}>
+          <div className="queue-filters" aria-label="Case filters">
+            <button className="hud-button" aria-pressed={queueFilter === "all"} onClick={() => setQueueFilter("all")}>All cases ({cases.length})</button>
+            <button className="hud-button" aria-pressed={queueFilter === "attention"} onClick={() => setQueueFilter("attention")}>Needs attention ({attentionCount})</button>
+            <button className="hud-button" aria-pressed={queueFilter === "replies"} onClick={() => setQueueFilter("replies")}>Reply approvals ({replyCount})</button>
+          </div>
+          {!loading && !visibleCases.length && <p>{queueFilter === "all" ? "No cases recorded yet. Inspect an order or run a simulation to get started." : queueFilter === "replies" ? "No customer replies awaiting approval." : "No cases currently need review."}</p>}
+          <ul>{visibleCases.map(row => <li key={row.id}><button type="button" aria-pressed={row.id === selection}
+            onClick={() => { setReason(""); setAutoReplay(undefined); setSelection(row.id); setPanel({ type: "case" }); }}>
             <span><strong>{caseName(row)}</strong><small>{row.shopify_order_id ? "Shopify evidence"
               : row.incident_ref ? `${row.affected_order_count} affected orders` : scenarios[row.scenario]}</small></span>
-            <Badge status={row.status} />
+            <span className="queue-badges"><Badge status={row.status} />{row.support_reply_pending ? <span className="badge awaiting_approval">Reply review</span> : null}</span>
           </button></li>)}</ul>
         </div>}
 
+        {panel.type === "station" && panel.id === "operator" && <section className="agent-detail">
+          <h3>Human review</h3><p>Review proposed actions and customer replies before they are approved.</p>
+          <button className="hud-button" onClick={() => openQueue("attention")}>Cases needing attention ({attentionCount})</button>
+        </section>}
+        {panel.type === "station" && panel.id !== "operator" && <section className="agent-detail">
+          <h3>Agent status</h3>
+          <p>{runtime?.workers.find(worker => worker.id === panel.id)?.responsibility ?? "Waiting for worker details."}</p>
+          {runtime?.workers.filter(worker => worker.id === panel.id).map(worker => <div key={worker.id}>
+            <strong>{runtimeConnected ? workerSummary(worker) : "Connection lost"}</strong>
+            <p>{worker.queued} queued {worker.last_result ? `· Last result: ${worker.last_result.summary}` : ""}</p>
+          </div>)}
+          <button className="hud-button" onClick={() => setPanel({ type: "runtime" })}>View task history</button>
+        </section>}
         {panel.type === "station" && !showCase && <div className="inspector-content">
           <p>{observations[panel.id] ?? "No finding is recorded for this station."}</p>
           {!!stationHistory.length && <section className="station-history">

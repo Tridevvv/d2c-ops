@@ -28,9 +28,12 @@ var district_beacons: Dictionary = {}
 var roads: Dictionary = {}
 var couriers: Array[Dictionary] = []
 var bridge
-var focus := Vector3(-5, 0, 0)
+var focus := Vector3(0, 4.0, 0)
+var camera_focus := focus
+var camera_target := Vector3.ZERO
+var district_view := false
 var yaw := 0.47
-var pitch := 0.58
+var pitch := 0.34
 var zoom := 1.0
 var dragging := false
 var press_position := Vector2.ZERO
@@ -55,12 +58,16 @@ func _ready() -> void:
 		couriers.append(build_courier())
 	geometry.flush()
 	camera = Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = 48.0
 	camera.near = 0.1
-	camera.far = 320.0
+	camera.far = 600.0
 	add_child(camera)
 	camera.current = true
 	reset_camera()
+	camera.position = camera_target
+	camera_focus = focus
+	camera.look_at(camera_focus, Vector3.UP)
 	get_viewport().size_changed.connect(update_camera)
 	if OS.has_feature("web"):
 		Engine.max_fps = 45
@@ -77,7 +84,10 @@ func build_lighting() -> void:
 	environment.background_color = Color("#060d1b")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#a6c5ff")
-	environment.ambient_light_energy = 0.57
+	environment.ambient_light_energy = 0.70
+	environment.fog_enabled = true
+	environment.fog_light_color = Color("#253b50")
+	environment.fog_density = 0.0035
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
@@ -132,7 +142,7 @@ func build_city() -> void:
 			if abs(x) < 44 and abs(z) < 37:
 				continue
 			var variation: float = absf(sin(x * 1.41 + z * 0.63))
-			var height: float = 3.0 + variation * (23.0 if z < 20 else 6.0)
+			var height: float = 2.0 + variation * (30.0 if z < -30 else 7.0 if z < 20 else 1.8)
 			var width: float = 3.2 + absf(cos(x * 0.71 - z)) * 2.5
 			var depth: float = 3.6 + variation * 2.0
 			var exterior: StandardMaterial3D = skyline_materials[int(variation * 2.9)]
@@ -151,6 +161,13 @@ func build_city() -> void:
 			if height > 15.0:
 				geometry.tile(roof, Vector3(0.13, 1.8, 0.13), Vector3(x, height + 0.2, z))
 				geometry.tile(window_gold, Vector3(0.25, 0.18, 0.25), Vector3(x, height + 1.1, z))
+	# Street furniture makes distance and scale readable from the lower camera.
+	var pole := mat("#40556b", 0.35, 0.55)
+	var lamp := mat("#c4ebff", 0.12, 0.4, 0.85)
+	for x in range(-40, 41, 10):
+		for z in [-35, 35]:
+			geometry.tile(pole, Vector3(0.14, 2.9, 0.14), Vector3(x, 1.45, z))
+			geometry.tile(lamp, Vector3(0.48, 0.18, 0.48), Vector3(x, 2.95, z))
 	for location in [Vector3(-33, 0, -24), Vector3(-30, 0, 23), Vector3(5, 0, 30),
 			Vector3(26, 0, -27), Vector3(35, 0, -3), Vector3(-24, 0, 34)]:
 		build_park(location)
@@ -361,28 +378,47 @@ func build_courier() -> Dictionary:
 
 
 func reset_camera() -> void:
-	focus = Vector3(-5 if get_viewport().get_visible_rect().size.x >= 1100 else -1, 0, 0)
-	yaw = 0.47
-	pitch = 0.58
+	district_view = false
+	focus = Vector3(0, 4.0, -2)
+	yaw = 0.22
+	pitch = 0.34
 	zoom = 1.0
 	update_camera()
 
 
 func update_camera() -> void:
 	var aspect: float = get_viewport().get_visible_rect().size.aspect()
-	camera.size = maxf(78.0, 79.0 / maxf(aspect, 0.2)) / zoom
-	camera.position = focus + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * 115.0
-	camera.look_at(focus, Vector3.UP)
+	var distance: float = (23.0 if district_view else 98.0) / zoom
+	if district_view:
+		distance *= maxf(1.0, 0.85 / maxf(aspect, 0.35))
+	else:
+		distance *= maxf(1.0, 1.25 / maxf(aspect, 0.35))
+	camera_target = focus + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
 
 
 func camera_action(action: String) -> void:
-	match action:
-		"reset":
-			reset_camera()
-		"closer":
-			zoom = minf(2.0, zoom * 1.15)
-		"farther":
-			zoom = maxf(0.65, zoom / 1.15)
+	if action.begins_with("district:"):
+		var id := action.trim_prefix("district:")
+		if DISTRICTS.has(id):
+			district_view = true
+			focus = DISTRICTS[id]["position"] + Vector3(0, 4.0, 0)
+			yaw = 0.06
+			pitch = 0.14
+			zoom = 1.0
+	else:
+		match action:
+			"reset":
+				reset_camera()
+			"closer":
+				zoom = minf(1.5, zoom * 1.15)
+			"farther":
+				zoom = maxf(0.65, zoom / 1.15)
+			"overview":
+				district_view = false
+				focus = Vector3(0, 4.0, 0)
+				yaw = 0.22
+				pitch = 0.72
+				zoom = 0.88
 	update_camera()
 
 
@@ -402,7 +438,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					select_district(event.position)
 	elif event is InputEventMouseMotion and dragging:
 		yaw -= event.relative.x * 0.006
-		pitch = clampf(pitch - event.relative.y * 0.005, 0.30, 1.12)
+		pitch = clampf(pitch - event.relative.y * 0.005, 0.12, 1.12)
 		update_camera()
 
 
@@ -513,6 +549,11 @@ func emit_message(message: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	read_state()
+	var blend := 1.0 if reduced_motion else 1.0 - exp(-delta * 7.0)
+	camera.position = camera.position.lerp(camera_target, blend)
+	camera_focus = camera_focus.lerp(focus, blend)
+	if camera.position.distance_squared_to(camera_focus) > 0.01:
+		camera.look_at(camera_focus, Vector3.UP)
 	update_workers()
 	update_couriers()
 	frame_accumulator += delta
@@ -521,7 +562,7 @@ func _process(delta: float) -> void:
 	frame_accumulator = 0.0
 	var markers: Dictionary = {}
 	for id in DISTRICTS:
-		markers[id] = project(address(id) + Vector3(0, 0.35, 0.55))
+		markers[id] = project(address(id) + Vector3(0, 0.8, 0.55))
 	var carriers: Array = []
 	for courier in couriers:
 		var robot: Node3D = courier["root"]

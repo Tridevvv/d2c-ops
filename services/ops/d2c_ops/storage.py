@@ -305,6 +305,9 @@ class Storage:
             rows = db.execute(
                 """SELECT c.id, c.order_ref, c.scenario, c.status, c.created_at, c.incident_ref,
                           json_extract(s.evidence, '$.order_id') AS shopify_order_id,
+                          EXISTS (SELECT 1 FROM support_replies r
+                                  WHERE r.tenant = c.tenant AND r.case_id = c.id
+                                  AND r.decision IS NULL) AS support_reply_pending,
                           (SELECT COUNT(*) FROM case_orders o
                            WHERE o.tenant = c.tenant AND o.case_id = c.id) AS affected_order_count
                    FROM cases c LEFT JOIN case_sources s ON s.tenant = c.tenant AND s.case_id = c.id

@@ -31,6 +31,9 @@ class CustomerSupportTest(unittest.TestCase):
                 self.assertIn("not yet been marked fulfilled", draft["reply"])
                 self.assertEqual(draft["generator"], "template")
                 self.assertIsNone(draft["decision"])
+                listed = client.get("/cases", headers=OPERATOR).json()
+                self.assertEqual(next(row for row in listed if row["id"] == case["id"])["support_reply_pending"], 1)
+                self.assertFalse(any(row["id"] == case["id"] for row in client.get("/cases", headers=OTHER_STORE).json()))
                 self.assertEqual(client.post(f"{url}/draft", headers=OPERATOR).json()["support_reply"], draft)
                 approval = {"digest": draft["digest"], "decision": "approve"}
                 self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json={
@@ -42,6 +45,8 @@ class CustomerSupportTest(unittest.TestCase):
                 self.assertEqual(result.json()["status"], "manual_review")
                 self.assertIsNone(result.json()["ticket"])
                 self.assertEqual(result.json()["support_reply"]["decision"], "approve")
+                listed = client.get("/cases", headers=OPERATOR).json()
+                self.assertEqual(next(row for row in listed if row["id"] == case["id"])["support_reply_pending"], 0)
                 self.assertEqual([event["node"] for event in result.json()["activity"] if event["node"].startswith("support_")],
                                  ["support_intake", "support_draft", "support_review"])
                 self.assertEqual(client.post(f"{url}/decision", headers=OPERATOR, json=approval).status_code, 200)
