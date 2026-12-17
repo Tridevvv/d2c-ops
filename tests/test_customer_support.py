@@ -8,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from d2c_ops.api import create_app
-from d2c_ops.customer_support import draft_reply
+from d2c_ops.customer_support import DraftUnavailable, draft_reply
 
 OPERATOR = {"Authorization": "Bearer shopify-dev-operator-demo"}
 OTHER_STORE = {"Authorization": "Bearer northstar-operator-demo"}
@@ -18,7 +18,7 @@ EVIDENCE = {"shop": "demo.myshopify.com", "order_id": "1001", "status": "UNFULFI
 class CustomerSupportTest(unittest.TestCase):
     def test_reply_review_lifecycle(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
-            "D2C_SUPPORT_OPENAI_API_KEY": "", "D2C_SUPPORT_MODEL": "",
+            "D2C_SUPPORT_PROVIDER": "openai", "D2C_SUPPORT_OPENAI_API_KEY": "", "D2C_SUPPORT_MODEL": "",
         }):
             path = Path(directory)
             with TestClient(create_app(path)) as client:
@@ -52,7 +52,7 @@ class CustomerSupportTest(unittest.TestCase):
 
     def test_model_gets_only_fulfillment_fact(self):
         with patch.dict(os.environ, {
-            "D2C_SUPPORT_OPENAI_API_KEY": "test-key", "D2C_SUPPORT_MODEL": "test-model",
+            "D2C_SUPPORT_PROVIDER": "openai", "D2C_SUPPORT_OPENAI_API_KEY": "test-key", "D2C_SUPPORT_MODEL": "test-model",
         }), patch("d2c_ops.customer_support.httpx.post") as post:
             post.return_value = httpx.Response(200, request=httpx.Request("POST", "https://api.openai.com"),
                 json={"choices": [{"message": {"content": "Thank you for your patience."}}]})
@@ -61,3 +61,21 @@ class CustomerSupportTest(unittest.TestCase):
             payload = str(post.call_args.kwargs["json"])
             self.assertNotIn(EVIDENCE["order_id"], payload)
             self.assertNotIn(EVIDENCE["shop"], payload)
+
+    def test_groq_uses_its_own_key_and_endpoint(self):
+        with patch.dict(os.environ, {
+            "D2C_SUPPORT_PROVIDER": "groq", "D2C_SUPPORT_GROQ_API_KEY": "groq-test-key",
+            "D2C_SUPPORT_OPENAI_API_KEY": "openai-test-key", "D2C_SUPPORT_MODEL": "openai/gpt-oss-20b",
+        }), patch("d2c_ops.customer_support.httpx.post") as post:
+            endpoint = "https://api.groq.com/openai/v1/chat/completions"
+            post.return_value = httpx.Response(200, request=httpx.Request("POST", endpoint),
+                json={"choices": [{"message": {"content": "Thank you for your patience."}}]})
+            self.assertEqual(draft_reply({"source": EVIDENCE, "status": "manual_review"}),
+                             ("Thank you for your patience.", "model"))
+            self.assertEqual(post.call_args.args[0], endpoint)
+            self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": "Bearer groq-test-key"})
+            self.assertNotIn(EVIDENCE["order_id"], str(post.call_args.kwargs["json"]))
+            post.return_value = httpx.Response(429, request=httpx.Request("POST", endpoint),
+                json={"error": {"message": "private upstream detail"}})
+            with self.assertRaisesRegex(DraftUnavailable, "HTTP 429"):
+                draft_reply({"source": EVIDENCE, "status": "manual_review"})

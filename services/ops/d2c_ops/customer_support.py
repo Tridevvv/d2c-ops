@@ -31,7 +31,15 @@ def draft_reply(case: dict) -> tuple[str, str]:
         "We appreciate your patience while our team reviews the available details."
     )
 
-    key = os.environ.get("D2C_SUPPORT_OPENAI_API_KEY")
+    provider = os.environ.get("D2C_SUPPORT_PROVIDER", "openai").lower()
+    providers = {
+        "openai": ("https://api.openai.com/v1/chat/completions", "D2C_SUPPORT_OPENAI_API_KEY"),
+        "groq": ("https://api.groq.com/openai/v1/chat/completions", "D2C_SUPPORT_GROQ_API_KEY"),
+    }
+    if provider not in providers:
+        raise DraftUnavailable("Choose openai or groq as the support model provider.")
+    endpoint, key_variable = providers[provider]
+    key = os.environ.get(key_variable)
     model = os.environ.get("D2C_SUPPORT_MODEL")
     if not key and not model:
         return fallback, "template"
@@ -39,7 +47,7 @@ def draft_reply(case: dict) -> tuple[str, str]:
         raise DraftUnavailable("Configure both support model settings on the backend.")
     try:
         response = httpx.post(
-            "https://api.openai.com/v1/chat/completions",
+            endpoint,
             headers={"Authorization": f"Bearer {key}"},
             json={
                 "model": model,
@@ -59,6 +67,15 @@ def draft_reply(case: dict) -> tuple[str, str]:
         reply = response.json()["choices"][0]["message"]["content"].strip()
         if not reply or len(reply) > 2000:
             raise ValueError("Invalid reply length")
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        message = {
+            401: "The support model API rejected its credential.",
+            403: "The support model API denied access.",
+            404: "The support model is unavailable.",
+            429: "The support model API quota or rate limit was reached.",
+        }.get(status, "The support model API returned an error.")
+        raise DraftUnavailable(f"{message} (HTTP {status})") from None
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         raise DraftUnavailable("The support model could not generate a reply. Check backend configuration.") from None
     return reply, "model"
