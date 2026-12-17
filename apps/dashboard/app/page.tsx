@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import Image from "next/image";
-import City, { stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
+import City, { agentStations, stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
 import { themes, type ThemeName } from "./themes";
 import RuntimePanel, { MobileMonitorPanel, WebMonitorPanel, liveHandoff, taskName, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
 
@@ -470,10 +470,15 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
   }
 
   const workerStates: Partial<Record<Station, string>> = {};
-  for (const worker of runtime?.workers ?? []) {
-    workerStates[worker.id] = runtimeConnected ? worker.status : "offline";
-    observations[worker.id] = [runtimeConnected ? workerSummary(worker) : "Runtime connection lost", observations[worker.id]]
-      .filter(Boolean).join(" · ");
+  const roster = agentStations.map(id => ({
+    id,
+    worker: runtime?.workers.find(worker => worker.id === id),
+  }));
+  for (const { id, worker } of roster) {
+    workerStates[id] = runtimeConnected && worker ? worker.status : "offline";
+    const summary = !runtimeConnected ? "Runtime connection lost"
+      : worker ? workerSummary(worker) : "Backend update or restart required";
+    observations[id] = [summary, observations[id]].filter(Boolean).join(" · ");
   }
   const caseLabel = selected ? caseName(selected) : undefined;
   const needsAttention = (row: CaseRow) => row.status === "awaiting_approval" || row.status === "manual_review" || !!row.support_reply_pending;
@@ -519,7 +524,7 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
         <span className="runtime-dot" data-connected={runtimeConnected && runtime?.enabled === true} />
         <span>{runtimeStatus}</span>
         <span className="header-divider" />
-        <strong>{onlineCount}/{runtime?.workers.length ?? 7}</strong><span>workers online</span>
+        <strong>{onlineCount}/{agentStations.length}</strong><span>workers online</span>
       </div>
       <div className="city-controls">
         <button type="button" className="hud-button" onClick={() => openPanel({ type: "help" })}>Help</button>
@@ -581,12 +586,12 @@ function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLog
       <button type="button" className="hud-button" onClick={() => openPanel({ type: "station", id: "mobile" })}>Mobile incidents awaiting review ({runtime?.mobile?.pending_count ?? runtime?.mobile?.incidents.filter(incident => !incident.recovered_at && !incident.acknowledged_at).length ?? 0})</button>
       <div className="overview-section-heading"><h3>Agent roster</h3><span>{onlineCount} online</span></div>
       <div className="overview-agents">
-        {runtime?.workers.map(worker => <button type="button" key={worker.id}
-          className="overview-agent" data-state={workerStates[worker.id]}
-          onClick={() => openPanel({ type: "station", id: worker.id })}>
-          <span className="agent-indicator" style={{ "--agent-color": stations[worker.id].color } as CSSProperties} />
-          <span><strong>{worker.name}</strong><small>{runtimeConnected ? workerSummary(worker) : "Offline"}</small></span>
-          <span className="agent-queued" title="Queued tasks">{worker.queued || ""}</span>
+        {roster.map(({ id, worker }) => <button type="button" key={id}
+          className="overview-agent" data-state={workerStates[id]}
+          onClick={() => openPanel({ type: "station", id })}>
+          <span className="agent-indicator" style={{ "--agent-color": stations[id].color } as CSSProperties} />
+          <span><strong>{worker?.name ?? stations[id].name}</strong><small>{!runtimeConnected ? "Offline" : worker ? workerSummary(worker) : "Backend update required"}</small></span>
+          <span className="agent-queued" title="Queued tasks">{worker?.queued || ""}</span>
         </button>)}
         {!runtime && <p className="overview-empty">Waiting for runtime…</p>}
       </div>

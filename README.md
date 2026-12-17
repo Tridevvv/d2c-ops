@@ -152,14 +152,13 @@ npm run dev
 ```
 
 The export uses the Compatibility renderer and does not require cross-origin isolation.
-Run the export again after changing GDScript or 3D resources. The backend and worker
-runtime execute independently of the Godot scene.
+Development startup automatically checks the city source fingerprint and regenerates the export when the source changes if Godot and its templates are available. A successful explicit export remembers the editor location locally for subsequent startups. If exporting fails, the dashboard retains the previous export and provides selectable artwork for missing districts. The backend and worker runtime execute independently of the Godot scene. Restart FastAPI after pulling backend changes to register new workers.
 
 ## Agent City
 
 The city fills the dashboard viewport. Run a simulation or select an existing case using **Case queue**. Hover over a building or courier for a summary. Click, tap, or use the keyboard to inspect evidence, recorded handoffs, or workload details. Use the **Human Review** building to approve or reject a pending ticket. The inspector closes with **Close** or Escape.
 
-The five agent buildings and the Human Review hall represent the workflow's recorded participants. The couriers replay persisted node completions and approval events for the selected case. Hovering or focusing a courier pauses its handoff. **Replay handoffs** starts playback again. Cases created before activity collection have no historical trace to replay.
+The agent buildings and the Human Review hall represent the workflow's recorded participants. The couriers replay persisted node completions and approval events for the selected case. Hovering or focusing a courier pauses its handoff. **Replay handoffs** starts playback again. Cases created before activity collection have no historical trace to replay.
 
 Drag the WebGL city to orbit, scroll or pinch to zoom, and use **Reset view** to return to the default angle. **Theme** changes the world palette and controls and saves the choice in this browser. The interactive map remains available when WebGL initialization fails or the rendering context is lost.
 
@@ -248,7 +247,7 @@ Only explicitly configured links are checked. Redirects are recorded without fol
 them. Deployment configuration is the only source of destinations; DNS results must
 all be public, the connection uses a validated address and TLS verifies the original
 hostname. Response bodies, URLs and credentials are excluded from persisted check history.
-Re-export the Godot city to see the Web Application and Mobile Application districts.
+Development startup refreshes the Godot city to include the Web Application and Mobile Application districts when the editor and templates are available.
 
 ### Browser storefront journeys (staging only)
 

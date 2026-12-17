@@ -1,4 +1,4 @@
-import type { Station, Workload } from "./city";
+import { agentStations, stations, type Station, type Workload } from "./city";
 
 type WorkerStatus = "working" | "idle" | "offline" | "unavailable";
 type TaskStatus = "queued" | "running" | "succeeded" | "failed";
@@ -114,14 +114,14 @@ export default function RuntimePanel({ snapshot, connected, onCase, onRetry, ret
 }) {
   if (!snapshot) return <p>{connected ? "Loading worker status…" : "Waiting for the runtime connection…"}</p>;
   const running = snapshot.workers.filter(worker => worker.status === "working").length;
-  const online = snapshot.workers.filter(worker => worker.status === "working" || worker.status === "idle").length;
+  const online = connected ? snapshot.workers.filter(worker => worker.status === "working" || worker.status === "idle").length : 0;
   const names = Object.fromEntries(snapshot.workers.map(worker => [worker.id, worker.name]));
   return <div className="runtime-panel">
     <p className="runtime-connection" role="status">
       {connected ? snapshot.enabled ? "● Runtime connected" : "Runtime paused" : "Connection lost · last recorded state"}
     </p>
     <div className="runtime-metrics">
-      <div><strong>{online}/{snapshot.workers.length}</strong><span>Online workers</span></div>
+      <div><strong>{online}/{agentStations.length}</strong><span>Online workers</span></div>
       <div><strong>{running}</strong><span>Working now</span></div>
       <div><strong>{snapshot.counts.queued ?? 0}</strong><span>Queued tasks</span></div>
       <div><strong>{snapshot.counts.succeeded ?? 0}</strong><span>Completed tasks</span></div>
@@ -132,14 +132,20 @@ export default function RuntimePanel({ snapshot, connected, onCase, onRetry, ret
     </div>
     <section>
       <h3>Agent workers</h3>
-      <ul className="runtime-list">{snapshot.workers.map(worker => <li key={worker.id}>
+      <ul className="runtime-list">{agentStations.map(id => {
+        const worker = snapshot.workers.find(worker => worker.id === id);
+        if (!worker) return <li key={id}>
+          <div className="runtime-row"><strong>{stations[id].name}</strong><span className="runtime-state" data-state="offline">Offline</span></div>
+          <p>{connected ? "Backend update or restart required." : "Runtime connection lost."}</p>
+        </li>;
+        return <li key={worker.id}>
         <div className="runtime-row"><strong>{worker.name}</strong>
           <span className="runtime-state" data-state={worker.status}>{statusNames[worker.status]}</span></div>
         <p>{worker.responsibility}</p>
         {worker.task && <p>{taskName(worker.task)}</p>}
         {worker.last_result && <small>{worker.last_result.summary}</small>}
         <small>{worker.queued} queued {worker.heartbeat ? ` · heartbeat ${clock(worker.heartbeat)}` : ""}</small>
-      </li>)}</ul>
+      </li>; })}</ul>
     </section>
     <section>
       <h3>Task queue and history</h3>
