@@ -521,3 +521,45 @@ body { font-family: "Inter Variable", system-ui, sans-serif; }
 @media (max-width: 900px) {
   .account-controls .hud-button { padding-inline: 7px; font-size: .72rem; }
 }
+
+/* A compact operating workspace over the explorable city. */
+.attention-button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  text-align: left; background: #e9ad2416; border-color: #b38751; color: #ffdb9e;
+  padding: 10px; font-size: .78rem;
+}
+.attention-button strong { font-size: 1.2rem; margin-right: 3px; }
+.first-visit {
+  position: absolute; z-index: 13; top: 88px; right: 20px; width: min(315px, calc(100% - 40px));
+  padding: 19px; display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--hud); box-shadow: 0 15px 45px #0007; backdrop-filter: blur(14px);
+}
+.first-visit h2 { font-size: 1.1rem; padding-right: 18px; }
+.first-visit p, .help-content p, .agent-detail p { color: var(--muted); font-size: .85rem; }
+.guide-dismiss { position: absolute; top: 9px; right: 10px; width: 28px; height: 28px; background: transparent; font-size: 1.1rem; }
+.guide-actions, .queue-filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.guide-actions .hud-button, .queue-filters .hud-button { font-size: .77rem; min-height: 34px; }
+.queue-filters { margin-bottom: 12px; }
+.queue-filters [aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+.queue-badges { display: grid; justify-items: end; gap: 4px; }
+.help-content { display: grid; gap: 14px; }
+.help-content section, .agent-detail { display: grid; gap: 8px; padding: 12px; background: #07122166; border: 1px solid var(--line); border-radius: 9px; }
+.help-content .hud-button, .agent-detail .hud-button { justify-self: start; }
+.agent-detail { margin-bottom: 14px; }
+.camera-select { display: flex; align-items: center; gap: 7px; padding: 4px 7px; background: var(--hud); border: 1px solid var(--line); border-radius: 8px; }
+.camera-select span { color: var(--muted); font-size: .7rem; }
+.camera-select select { max-width: 160px; padding: 4px; font-size: .77rem; }
+@media (max-width: 900px) {
+  .first-visit { top: 100px; right: 12px; }
+  .camera-tools, .city-dashboard[data-overview-open="true"] .camera-tools { left: 12px; bottom: 68px; }
+}
+@media (max-width: 540px) {
+  .first-visit { top: 138px; right: 9px; width: min(300px, calc(100% - 18px)); padding: 14px; }
+  .camera-tools, .city-dashboard[data-overview-open="true"] .camera-tools { bottom: 114px; left: 9px; max-width: calc(100% - 18px); flex-wrap: wrap; }
+  .camera-select select { max-width: 145px; }
+}
+.queue-filters .hud-button { width: auto; flex: 1 1 auto; justify-content: center; }
+@media (min-width: 541px) and (max-width: 900px) {
+  .city-playback { bottom: 61px; }
+  .camera-tools, .city-dashboard[data-overview-open="true"] .camera-tools { bottom: 108px; }
+}
