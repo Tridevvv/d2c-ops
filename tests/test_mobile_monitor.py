@@ -180,7 +180,9 @@ class MobileRuntimeAPITest(unittest.TestCase):
                 self.assertEqual(client.post(url, headers=other_tenant).status_code, 404)
                 response = client.post(url, headers=operator)
                 self.assertEqual(response.status_code, 200)
-                self.assertIsNotNone(response.json()["incidents"][0]["acknowledged_at"])
+                acknowledged = next(row for row in response.json()["incidents"] if row["id"] == incident["id"])
+                self.assertIsNotNone(acknowledged["acknowledged_at"])
+                self.assertEqual(response.json()["pending_count"], 1)
 
 
 if __name__ == "__main__":
