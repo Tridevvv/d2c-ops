@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import Image from "next/image";
 import City, { stations, stationWorkloads, type Activity, type Station, type Workload } from "./city";
 import { themes, type ThemeName } from "./themes";
 import RuntimePanel, { liveHandoff, taskName, workerSummary, type RuntimeSnapshot } from "./runtime-panel";
 
 const tenants = {
-  northstar: { name: "Northstar Supply", key: "northstar-operator-demo" },
-  daymark: { name: "Daymark Goods", key: "daymark-operator-demo" },
-  "shopify-dev": { name: "Shopify dev store", key: "shopify-dev-operator-demo" },
+  northstar: { name: "Northstar Supply" },
+  daymark: { name: "Daymark Goods" },
+  "shopify-dev": { name: "Shopify dev store" },
 };
 type Tenant = keyof typeof tenants;
 const scenarios = {
@@ -61,22 +61,79 @@ const supportCategories = {
   other: "Other inquiry",
 } as const;
 
-class ApiError extends Error {}
+type Session = {
+  mode: "demo" | "secure";
+  authenticated: boolean;
+  username: string | null;
+  stores: Partial<Record<Tenant, "operator" | "viewer">>;
+  csrf: string | null;
+};
+type AuditEvent = { recorded_at: number; username: string | null; tenant: string | null; action: string; status: number };
 
-async function api<T>(tenant: Tenant, path: string, body?: object): Promise<T> {
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+async function requestJson<T>(path: string, body?: object, tenant?: Tenant, csrf?: string | null): Promise<T> {
   const response = await fetch(`/ops${path}`, {
+    credentials: "same-origin",
     headers: {
-      Authorization: `Bearer ${tenants[tenant].key}`,
+      ...(tenant ? { "X-D2C-Tenant": tenant } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(body && csrf ? { "X-D2C-CSRF": csrf } : {}),
     },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
     cache: "no-store",
   });
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new ApiError(typeof result?.detail === "string" ? result.detail : "The simulator API did not respond. Check that FastAPI is running.");
+    throw new ApiError(typeof result?.detail === "string" ? result.detail : "The backend did not respond. Check that FastAPI is running.", response.status);
   }
   return result;
+}
+
+function SignIn({ session, error, onRefresh, onLogin }: {
+  session?: Session; error: string; onRefresh: () => void; onLogin: (session: Session) => void;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setLoginError("");
+    try {
+      const result = await requestJson<Session>("/auth/login", { username, password });
+      setPassword("");
+      onLogin(result);
+    } catch (failure) {
+      setPassword("");
+      setLoginError(failure instanceof Error ? failure.message : "Sign-in failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <main className="sign-in-page">
+    <section className="sign-in-card" aria-labelledby="sign-in-title">
+      <Image src="/brand/d2c-mark.png" alt="" width={66} height={66} unoptimized />
+      <h1 id="sign-in-title">D2C Ops</h1>
+      {!session ? <>
+        <p>{error || "Checking the secure connection…"}</p>
+        {error && <button className="hud-button hud-highlight" onClick={onRefresh}>Reconnect</button>}
+      </> : <>
+        <p>Sign in to your operations workspace.</p>
+        <form className="sign-in-form" onSubmit={submit}>
+          <label>Username<input autoComplete="username" required minLength={3} maxLength={80}
+            value={username} onChange={event => setUsername(event.target.value)} /></label>
+          <label>Password<input type="password" autoComplete="current-password" required maxLength={256}
+            value={password} onChange={event => setPassword(event.target.value)} /></label>
+          {loginError && <p role="alert" className="sign-in-error">{loginError}</p>}
+          <button className="hud-button hud-highlight" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        </form>
+      </>}
+    </section>
+  </main>;
 }
 
 function Badge({ status }: { status: Status }) {
@@ -88,7 +145,7 @@ function caseName(row: CaseRow) {
 }
 
 type Panel =
-  | { type: "queue" | "operations" | "case" | "runtime" }
+  | { type: "queue" | "operations" | "case" | "runtime" | "security" }
   | { type: "station"; id: Station }
   | { type: "workload"; work: Workload };
 
@@ -101,6 +158,22 @@ const findingsByStation: Partial<Record<Station, string>> = {
 
 export default function Dashboard() {
   const [tenant, setTenant] = useState<Tenant>("northstar");
+  const [session, setSession] = useState<Session>();
+  const [sessionError, setSessionError] = useState("");
+  const [connectionRevision, reconnect] = useState(0);
+  function acceptSession(value: Session) {
+    setSession(value);
+    setTenant(current => value.stores[current] ? current : (Object.keys(value.stores)[0] as Tenant ?? "northstar"));
+  }
+  useEffect(() => {
+    let ignore = false;
+    void requestJson<Session>("/auth/session").then(value => {
+      if (!ignore) { acceptSession(value); setSessionError(""); }
+    }).catch(failure => {
+      if (!ignore) setSessionError(failure instanceof Error ? failure.message : "Could not connect to FastAPI.");
+    });
+    return () => { ignore = true; };
+  }, [connectionRevision]);
   const [theme, setTheme] = useState<ThemeName>("harbor");
   useEffect(() => {
     try {
@@ -112,12 +185,40 @@ export default function Dashboard() {
     setTheme(value);
     try { window.localStorage.setItem("d2c-city-theme", value); } catch { /* Optional preference. */ }
   }
-  return <Workbench key={tenant} tenant={tenant} onTenant={setTenant} theme={theme} onTheme={chooseTheme} />;
+  if (!session?.authenticated) return <SignIn session={session} error={sessionError}
+    onRefresh={() => { setSessionError(""); reconnect(value => value + 1); }} onLogin={acceptSession} />;
+  function expire() {
+    setSession(current => current?.csrf === session?.csrf
+      ? { mode: "secure", authenticated: false, username: null, stores: {}, csrf: null }
+      : current);
+  }
+  async function logout() {
+    try {
+      await requestJson("/auth/logout", {}, undefined, session?.csrf);
+      expire();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) expire();
+      else throw failure;
+    }
+  }
+  return <Workbench key={`${session.username}/${tenant}`} tenant={tenant} onTenant={setTenant}
+    theme={theme} onTheme={chooseTheme} session={session} onExpired={expire} onLogout={logout} />;
 }
 
-function Workbench({ tenant, onTenant, theme, onTheme }: {
+function Workbench({ tenant, onTenant, theme, onTheme, session, onExpired, onLogout }: {
   tenant: Tenant; onTenant: (tenant: Tenant) => void; theme: ThemeName; onTheme: (theme: ThemeName) => void;
+  session: Session; onExpired: () => void; onLogout: () => Promise<void>;
 }) {
+  const canWrite = session.stores[tenant] === "operator";
+  async function api<T>(store: Tenant, path: string, body?: object): Promise<T> {
+    try {
+      return await requestJson<T>(path, body, store, session.csrf);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401 && session.mode === "secure") onExpired();
+      throw failure;
+    }
+  }
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [cases, setCases] = useState<CaseRow[]>([]);
   const [runtime, setRuntime] = useState<RuntimeSnapshot>();
   const [runtimeConnected, setRuntimeConnected] = useState(false);
@@ -238,6 +339,21 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
     return () => { ignore = true; window.clearInterval(timer); };
   }, [tenant]);
 
+  useEffect(() => {
+    if (panel?.type !== "security") return;
+    let ignore = false;
+    async function refreshAudit() {
+      try {
+        const events = await api<AuditEvent[]>(tenant, "/security/audit");
+        if (!ignore) setAudit(events);
+      } catch (failure) {
+        if (!ignore && failure instanceof Error) setError(failure.message);
+      }
+    }
+    void refreshAudit();
+    const timer = window.setInterval(refreshAudit, 5000);
+    return () => { ignore = true; window.clearInterval(timer); };
+  }, [panel?.type, tenant]);
   async function retryRuntimeTask(id: string) {
     setBusy(true);
     setError("");
@@ -328,6 +444,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
   const caseLabel = selected ? caseName(selected) : undefined;
   const panelTitle = panel?.type === "station" ? stations[panel.id].name
     : panel?.type === "workload" ? panel.work.title
+    : panel?.type === "security" ? "Security audit"
     : panel?.type === "runtime" ? "Live agent operations"
     : panel?.type === "queue" ? "Case queue"
     : panel?.type === "operations" ? isShopify ? "Inspect Shopify order" : "Dispatch simulation"
@@ -368,7 +485,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
         </button>
         <label className="city-store"><span>Store</span>
           <select aria-label="Store" value={tenant} onChange={event => onTenant(event.target.value as Tenant)}>
-            {Object.entries(tenants).map(([id, store]) => <option key={id} value={id}>{store.name}</option>)}
+            {Object.entries(tenants).filter(([id]) => session.stores[id as Tenant]).map(([id, store]) => <option key={id} value={id}>{store.name}</option>)}
           </select>
         </label>
         <div className="theme-control" ref={themeControl} onKeyDown={event => {
@@ -389,9 +506,15 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
               </button>)}
           </div>}
         </div>
-        <button type="button" className="hud-button hud-highlight" onClick={() => openPanel({ type: "operations" })}>
+        {canWrite && <button type="button" className="hud-button hud-highlight" onClick={() => openPanel({ type: "operations" })}>
           {isShopify ? "Inspect order" : "Run simulation"}
-        </button>
+        </button>}
+        {session.mode === "secure" && <div className="account-controls">
+          {canWrite && <button type="button" className="hud-button" onClick={() => openPanel({ type: "security" })}>Security</button>}
+          <button type="button" className="hud-button" title={session.username ?? ""} onClick={() => {
+            void onLogout().catch(failure => setError(failure instanceof Error ? failure.message : "Sign-out failed."));
+          }}>Sign out</button>
+        </div>}
       </div>
     </header>
 
@@ -454,9 +577,18 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
           onClick={() => setPanel(null)}>Close</button>
       </div>
       <div className="drawer-body">
+        {panel.type === "security" && <div className="runtime-panel">
+          <p>Signed in as {session.username} · {session.stores[tenant]}</p>
+          <h3>Recent security events</h3>
+          {!audit.length && <p>No audit events recorded.</p>}
+          <ul className="runtime-list">{audit.map((event, index) => <li key={`${event.recorded_at}-${index}`}>
+            <div className="runtime-row"><strong>{event.action}</strong><span>{event.status}</span></div>
+            <small>{event.username ?? "Unknown account"} · {new Date(event.recorded_at * 1000).toLocaleString()}</small>
+          </li>)}</ul>
+        </div>}
         {panel.type === "runtime" && <RuntimePanel snapshot={runtime} connected={runtimeConnected}
           onCase={id => { setSelection(id); setAutoReplay(undefined); setPanel({ type: "case" }); }}
-          retrying={busy} onRetry={id => void retryRuntimeTask(id)} />}
+          retrying={busy || !canWrite} onRetry={id => void retryRuntimeTask(id)} />}
 
         {panel.type === "operations" && (isShopify
           ? <form className="drawer-form" onSubmit={(event) => {
@@ -467,15 +599,15 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
           }}>
             <label>Numeric Shopify order ID
               <input value={shopifyOrder} inputMode="numeric" pattern="[1-9][0-9]{0,19}"
-                required disabled={busy} onChange={event => setShopifyOrder(event.target.value)} />
+                required disabled={busy || !canWrite} onChange={event => setShopifyOrder(event.target.value)} />
             </label>
-            <button className="hud-button hud-highlight" disabled={busy}>Inspect order</button>
+            <button className="hud-button hud-highlight" disabled={busy || !canWrite}>Inspect order</button>
           </form>
           : <form className="drawer-form" onSubmit={event => { event.preventDefault(); void simulate(); }}>
-            <label>Scenario <select value={scenario} disabled={busy} onChange={event => setScenario(event.target.value as Scenario)}>
+            <label>Scenario <select value={scenario} disabled={busy || !canWrite} onChange={event => setScenario(event.target.value as Scenario)}>
               {Object.entries(scenarios).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select></label>
-            <button className="hud-button hud-highlight" disabled={busy}>{busy ? "Dispatching…" : "Dispatch case"}</button>
+            <button className="hud-button hud-highlight" disabled={busy || !canWrite}>{busy ? "Dispatching…" : "Dispatch case"}</button>
           </form>)}
 
         {panel.type === "queue" && <div className="queue">
@@ -538,7 +670,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
                 Reply {selected.support_reply.decision === "approve" ? "approved" : "rejected"} by {selected.support_reply.reviewer}.
               </p> : <div className="review-actions">
                 {(["reject", "approve"] as const).map(decision => <button type="button" key={decision}
-                  className={decision === "approve" ? "hud-button hud-highlight" : "hud-button"} disabled={busy}
+                  className={decision === "approve" ? "hud-button hud-highlight" : "hud-button"} disabled={busy || !canWrite}
                   onClick={() => void submit(store => api(store, `/cases/${selected.id}/support/decision`, {
                     decision, digest: selected.support_reply?.digest,
                   }))}>{decision === "approve" ? "Approve reply" : "Reject reply"}</button>)}
@@ -551,7 +683,7 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
                   value={inquiry.caseId === selected.id ? inquiry.message : ""}
                   onChange={event => setInquiry({ caseId: selected.id, message: event.target.value })} />
               </label>}
-              <button type="button" className="hud-button hud-highlight" disabled={busy || selected.status === "processing"}
+              <button type="button" className="hud-button hud-highlight" disabled={busy || !canWrite || selected.status === "processing"}
                 onClick={() => void submit(store => api(store, `/cases/${selected.id}/support/draft`, {
                   message: inquiry.caseId === selected.id ? inquiry.message : "",
                 }))}>
@@ -581,8 +713,8 @@ function Workbench({ tenant, onTenant, theme, onTheme }: {
             <p>{selected.incident_ref ? "Create one simulated ticket for the incident." : "Create a simulated ticket for this order."}</p>
             <label>Decision note <textarea value={reason} maxLength={500} rows={2} onChange={event => setReason(event.target.value)} /></label>
             <div className="review-actions">
-              <button type="button" className="hud-button" disabled={busy} onClick={() => decide("reject")}>Reject</button>
-              <button type="button" className="hud-button hud-highlight" disabled={busy} onClick={() => decide("approve")}>Approve ticket</button>
+              <button type="button" className="hud-button" disabled={busy || !canWrite} onClick={() => decide("reject")}>Reject</button>
+              <button type="button" className="hud-button hud-highlight" disabled={busy || !canWrite} onClick={() => decide("approve")}>Approve ticket</button>
             </div>
           </section>}
           {selected.review && <section className="review">

@@ -31,6 +31,13 @@ Open [localhost:3000](http://localhost:3000). Open **Run simulation**, select **
 
 The simulator groups only outage events with a shared `incident_ref` within the same tenant. A repeated delivery or another delivery for the same order leaves the affected-order count unchanged. A late order with that incident reference joins the existing case and retains its prior review and ticket. A distinct outage needs a distinct reference. Incident references are supplied by the simulator, so this demo does not infer a common root cause from production telemetry. Existing per-order cases remain reviewable after the database upgrade.
 
+## Secure accounts
+
+The default localhost configuration is a development simulator. Before using a
+public origin, configure secure authentication and provision individual operator
+or viewer accounts. See [SECURITY.md](SECURITY.md) for the setup, enforced
+controls, and deployment boundaries.
+
 ## Verify
 
 With the Python environment activated, from the repository root:

@@ -500,3 +500,24 @@ body { font-family: "Inter Variable", system-ui, sans-serif; }
 @media (max-width: 540px) {
   .godot-fallback { top: 59px; width: max-content; max-width: calc(100% - 18px); }
 }
+
+.sign-in-page {
+  min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(ellipse at 45% 30%, #16364b, #080e1b 70%);
+}
+.sign-in-card {
+  width: min(100%, 420px); display: grid; gap: 12px; padding: 30px;
+  border: 1px solid #36546b; border-radius: 16px; background: #101d2d;
+  box-shadow: 0 25px 65px #02061099;
+}
+.sign-in-card h1 { font-family: "Space Grotesk Variable", system-ui, sans-serif; font-size: 1.75rem; }
+.sign-in-card p { color: #9cb0c7; }
+.sign-in-form { display: grid; gap: 13px; margin-top: 12px; }
+.sign-in-form label { display: grid; gap: 6px; font-size: .85rem; }
+.sign-in-form input { padding: 10px; width: 100%; }
+.sign-in-form .hud-button { justify-content: center; }
+.sign-in-form .sign-in-error { color: #ffb7b9; font-size: .85rem; }
+.account-controls { display: flex; gap: 5px; }
+@media (max-width: 900px) {
+  .account-controls .hud-button { padding-inline: 7px; font-size: .72rem; }
+}

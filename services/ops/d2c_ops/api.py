@@ -2,11 +2,14 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from hmac import compare_digest
+from urllib.parse import urlsplit
 from threading import Lock
 from typing import Annotated, NamedTuple
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -14,6 +17,8 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
+from .auth import AuthConfig, AuthStore, SESSION_TTL, TENANTS
+from .security_middleware import SecurityMiddleware
 from .customer_support import DraftUnavailable, classify_inquiry, draft_reply
 from .runtime import AgentRuntime
 from .shopify import ShopifyClient, ShopifyConfig, ShopifyError, evidence_ref, fulfillment_webhook
@@ -39,6 +44,12 @@ DEMO_ACTORS = {
     "shopify-dev-operator-demo": Actor(SHOPIFY_TENANT, "Shopify dev-store operator", True),
 }
 bearer = HTTPBearer(auto_error=False)
+
+
+class Login(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.@-]{3,80}$")]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
 
 
 class SimulatedEvent(BaseModel):
@@ -79,18 +90,71 @@ class ShopifyInspection(BaseModel):
 
 
 def require_local(request: Request) -> None:
-    if request.client and request.client.host not in {"127.0.0.1", "::1", "testclient"}:
+    if not request.client or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
         raise HTTPException(403, "This simulator accepts local connections only.")
+    allowed = {"localhost", "127.0.0.1", "::1"}
+    if request.client.host == "testclient":
+        allowed.add("testserver")
+    # A local reverse proxy alone must not make an externally addressed demo request local.
+    forwarded_host = request.headers.get("x-forwarded-host")
+    origin = request.headers.get("origin")
+    try:
+        hosts = [request.url.hostname]
+        if forwarded_host:
+            hosts.extend(urlsplit("//" + value.strip()).hostname for value in forwarded_host.split(","))
+        if origin:
+            hosts.append(urlsplit(origin).hostname)
+    except ValueError:
+        raise HTTPException(403, "This simulator accepts local connections only.") from None
+    if any(host not in allowed for host in hosts):
+        raise HTTPException(403, "This simulator accepts local connections only.")
+
+
+def require_origin(request: Request, auth: AuthStore) -> None:
+    if request.headers.get("origin") != auth.config.origin:
+        raise HTTPException(403, "The request origin is not allowed.")
+
+
+def authenticated_session(request: Request):
+    auth = request.app.state.auth
+    session = auth.session(request.cookies.get(auth.config.cookie_name))
+    if session is None:
+        raise HTTPException(401, "Sign in to continue.")
+    return session
+
+
+def require_csrf(request: Request, auth: AuthStore, csrf: str) -> None:
+    require_origin(request, auth)
+    if not compare_digest(request.headers.get("x-d2c-csrf", "").encode(), csrf.encode()):
+        raise HTTPException(403, "The request security token is invalid.")
 
 
 def current_actor(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> Actor:
-    require_local(request)
-    actor = DEMO_ACTORS.get(credentials.credentials) if credentials else None
-    if actor is None:
-        raise HTTPException(401, "A demo credential is required.", {"WWW-Authenticate": "Bearer"})
+    auth = request.app.state.auth
+    if auth.config.mode == "demo":
+        require_local(request)
+        if credentials:
+            actor = DEMO_ACTORS.get(credentials.credentials)
+        else:
+            tenant = request.headers.get("x-d2c-tenant")
+            actor = DEMO_ACTORS.get(f"{tenant}-operator-demo")
+        if actor is None:
+            raise HTTPException(401, "A demo credential is required.", {"WWW-Authenticate": "Bearer"})
+    else:
+        account, csrf = authenticated_session(request)
+        request.state.security_username = account.username
+        tenant = request.headers.get("x-d2c-tenant", "")
+        role = account.stores.get(tenant)
+        if role is None:
+            raise HTTPException(403, "This account has no access to the selected store.")
+        actor = Actor(tenant, account.username, role == "operator")
+        request.state.security_actor = actor
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            require_csrf(request, auth, csrf)
+    request.state.security_actor = actor
     return actor
 
 
@@ -155,11 +219,15 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
     data_dir = directory or Path(os.environ.get("D2C_DATA_DIR", ".runtime"))
     if runtime_enabled is None:
         runtime_enabled = directory is None and os.environ.get("D2C_RUNTIME_ENABLED", "1") != "0"
+    auth_config = AuthConfig.from_env()
+    secure_mode = auth_config.mode == "secure"
+    webhooks_enabled = os.environ.get("D2C_WEBHOOKS_ENABLED", "0") == "1"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         data_dir.mkdir(parents=True, exist_ok=True)
         storage = Storage(data_dir / "ops.sqlite")
+        app.state.auth = AuthStore(data_dir / "auth.sqlite", auth_config)
         config = ShopifyConfig.from_env()
         with (SqliteSaver.from_conn_string(str(data_dir / "checkpoints.sqlite")) as checkpointer,
               httpx.Client(timeout=8, follow_redirects=False, trust_env=False) as http_client):
@@ -179,7 +247,34 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
             finally:
                 await run_in_threadpool(runtime.stop)
 
-    app = FastAPI(title="D2C Ops Simulator", lifespan=lifespan)
+    app = FastAPI(title="D2C Ops", lifespan=lifespan,
+                  docs_url=None if secure_mode else "/docs",
+                  redoc_url=None if secure_mode else "/redoc",
+                  openapi_url=None if secure_mode else "/openapi.json")
+
+    @app.middleware("http")
+    async def audit_mutations(request: Request, call_next):
+        response = await call_next(request)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.url.path.startswith("/auth/"):
+            actor = getattr(request.state, "security_actor", None)
+            username = actor.name if actor else getattr(request.state, "security_username", None)
+            if username:
+                # Use the route template rather than request paths, IDs or payloads.
+                route = request.scope.get("route")
+                action = f"{request.method} {route.path}" if route else request.method
+                try:
+                    await run_in_threadpool(request.app.state.auth.audit, username,
+                                            actor.tenant if actor else None, action, response.status_code)
+                except Exception:
+                    logger.warning("Unable to record a security audit event.")
+        return response
+
+    app.add_middleware(SecurityMiddleware, https=auth_config.secure_cookie)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError):
+        return JSONResponse({"detail": "Invalid request."}, status_code=422)
+
 
     @app.exception_handler(MissingCase)
     async def missing_case(_request: Request, _error: MissingCase):
@@ -193,9 +288,60 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
     async def shopify_error(_request: Request, error: ShopifyError):
         return JSONResponse({"detail": str(error)}, status_code=error.status)
 
+    @app.get("/auth/session")
+    def auth_session(request: Request):
+        auth = request.app.state.auth
+        if auth.config.mode == "demo":
+            require_local(request)
+            return {"mode": "demo", "authenticated": True, "username": "Demo operator",
+                    "stores": {tenant: "operator" for tenant in TENANTS}, "csrf": None}
+        session = auth.session(request.cookies.get(auth.config.cookie_name))
+        if session is None:
+            return {"mode": "secure", "authenticated": False, "username": None, "stores": {}, "csrf": None}
+        account, csrf = session
+        return {"mode": "secure", "authenticated": True, "username": account.username,
+                "stores": account.stores, "csrf": csrf}
+
+    @app.post("/auth/login")
+    def login(body: Login, request: Request, response: Response):
+        auth = request.app.state.auth
+        if auth.config.mode != "secure":
+            raise HTTPException(404, "Account login is unavailable in demo mode.")
+        require_origin(request, auth)
+        if not auth.allow_login(body.username):
+            raise HTTPException(429, "Too many login attempts. Try again later.", {"Retry-After": "300"})
+        account = auth.authenticate(body.username, body.password)
+        if account is None:
+            known = auth.config.accounts.get(body.username.lower())
+            auth.audit(known.username if known else None, None, "auth.login_failed", 401)
+            raise HTTPException(401, "Invalid username or password.")
+        token, csrf = auth.create_session(account, request.cookies.get(auth.config.cookie_name))
+        response.set_cookie(auth.config.cookie_name, token, max_age=SESSION_TTL, httponly=True,
+                            secure=auth.config.secure_cookie, samesite="strict", path="/")
+        auth.audit(account.username, None, "auth.login", 200)
+        return {"mode": "secure", "authenticated": True, "username": account.username,
+                "stores": account.stores, "csrf": csrf}
+
+    @app.post("/auth/logout")
+    def logout(request: Request, response: Response):
+        auth = request.app.state.auth
+        if auth.config.mode != "secure":
+            raise HTTPException(404, "Account login is unavailable in demo mode.")
+        account, csrf = authenticated_session(request)
+        require_csrf(request, auth, csrf)
+        auth.revoke(request.cookies.get(auth.config.cookie_name))
+        response.delete_cookie(auth.config.cookie_name, path="/", secure=auth.config.secure_cookie,
+                               httponly=True, samesite="strict")
+        auth.audit(account.username, None, "auth.logout", 200)
+        return {"status": "signed_out"}
+
+    @app.get("/security/audit")
+    def security_audit(request: Request, actor: Annotated[Actor, Depends(operator)]):
+        return request.app.state.auth.events(actor.name, actor.tenant)
+
     @app.get("/health")
     def health():
-        return {"status": "ok", "mode": "simulator"}
+        return {"status": "ok", "mode": "secure" if secure_mode else "simulator"}
 
     @app.get("/runtime")
     def runtime_status(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
@@ -246,7 +392,11 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
 
     @app.post("/shopify/fulfillment-webhook")
     async def ingest_shopify_webhook(request: Request):
-        require_local(request)
+        if secure_mode:
+            if not webhooks_enabled:
+                raise HTTPException(404, "Shopify webhook intake is disabled.")
+        else:
+            require_local(request)
         shopify = request.app.state.shopify
         if shopify is None:
             raise HTTPException(503, "Shopify dev-store credentials are not configured.")
