@@ -9,6 +9,7 @@ from uuid import uuid4
 from .customer_support import DraftUnavailable, draft_reply
 from .shopify import ShopifyError, evidence_ref
 from .storage import Conflict, MissingCase
+from .web_monitor import WebMonitor, load_targets
 
 logger = logging.getLogger(__name__)
 
@@ -18,10 +19,11 @@ AGENTS = {
     "backend": ("Backend Monitoring", "Check local persistence and pending cases"),
     "order": ("Order Management", "Run fulfillment triage"),
     "support": ("Customer Support", "Prepare order-status replies for approval"),
+    "web": ("Web Application", "Monitor configured storefront endpoints and escalate incidents"),
 }
 TENANTS = ("northstar", "daymark", "shopify-dev")
 MAX_ATTEMPTS = 3
-INTERVALS = {"supervisor": 30, "shopify": 120, "backend": 60}
+INTERVALS = {"supervisor": 30, "shopify": 120, "backend": 60, "web": 120}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runtime_tasks (
     id TEXT PRIMARY KEY,
@@ -190,7 +192,7 @@ class TaskQueue:
             ).fetchone()
         return json.loads(row["evidence"]) if row else None
 
-    def snapshot(self, tenant, enabled, shopify_configured=False):
+    def snapshot(self, tenant, enabled, shopify_configured=False, web_configured=False):
         with self.storage.connection() as db:
             counts = {row["status"]: row["total"] for row in db.execute(
                 "SELECT status, COUNT(*) AS total FROM runtime_tasks WHERE tenant = ? GROUP BY status", (tenant,),
@@ -220,7 +222,9 @@ class TaskQueue:
                        ORDER BY completed_at DESC LIMIT 1""", (agent, tenant),
                 ).fetchone()
                 online = enabled and heartbeat is not None and time() - heartbeat["heartbeat"] < 45
-                available = agent != "shopify" or (shopify_configured and tenant == "shopify-dev")
+                available = (agent != "shopify" or (shopify_configured and tenant == "shopify-dev"))
+                if agent == "web":
+                    available = web_configured
                 workers.append({
                     "id": agent, "name": name, "responsibility": responsibility,
                     "status": "offline" if not online else "unavailable" if not available else "working" if running else "idle",
@@ -249,6 +253,7 @@ class AgentRuntime:
         self.shopify = shopify
         self.enabled = enabled
         self.queue = TaskQueue(triage.storage)
+        self.web = WebMonitor(triage.storage, load_targets(TENANTS))
         self.stop_event = Event()
         self.poll_interval = poll_interval
         self.threads = []
@@ -277,6 +282,8 @@ class AgentRuntime:
             if self.scheduled_buckets.get(agent) == bucket:
                 continue
             for tenant in tenants:
+                if agent == "web" and not self.web.targets.get(tenant):
+                    continue
                 kind = f"{agent}_scan"
                 if not self.queue.has_pending(tenant, kind):
                     self.queue.enqueue(tenant, f"{agent}:{bucket}", agent, kind,
@@ -320,6 +327,20 @@ class AgentRuntime:
                     if row["status"] == "manual_review":
                         self.enqueue_support(tenant, row["id"], "supervisor")
             return f"Checked pending workflow; {len(pending)} cases need triage."
+        if kind == "web_scan":
+            snapshot = self.web.scan(tenant, task["id"])
+            for incident in snapshot["incidents"]:
+                if incident["recovered_at"] is None:
+                    self.queue.enqueue(tenant, f"web-incident:{incident['id']}", "supervisor",
+                                       "web_incident_review", {"incident_id": incident["id"]}, "web")
+            return f"Checked {snapshot['configured']} storefront endpoints."
+        if kind == "web_incident_review":
+            self.queue.enqueue(tenant, f"web-backend:{task['payload']['incident_id']}", "backend",
+                               "backend_scan", parent="supervisor")
+            if tenant == "shopify-dev" and self.shopify is not None:
+                self.queue.enqueue(tenant, f"web-shopify:{task['payload']['incident_id']}", "shopify",
+                                   "shopify_scan", parent="supervisor")
+            return "Storefront incident recorded; operator review requested and evidence checks dispatched."
         if kind == "backend_scan":
             return f"Local case storage available; {len(storage.list_cases(tenant))} cases recorded."
         if kind == "shopify_scan":

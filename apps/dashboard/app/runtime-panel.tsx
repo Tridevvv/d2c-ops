@@ -23,7 +23,14 @@ type RuntimeEvent = {
   recorded_at: number;
 };
 
+export type WebSnapshot = {
+  configured: number;
+  checks: { target: string; kind: string; result: string; http_status: number | null; latency_ms: number; checked_at: number }[];
+  incidents: { id: string; target: string; kind: string; result: string; opened_at: number; recovered_at: number | null; acknowledged_at: number | null }[];
+};
+
 export type RuntimeSnapshot = {
+  web?: WebSnapshot;
   enabled: boolean;
   workers: Worker[];
   counts: Partial<Record<TaskStatus, number>>;
@@ -44,6 +51,8 @@ export type RuntimeSnapshot = {
 };
 
 const taskNames: Record<string, string> = {
+  web_scan: "Check storefront endpoints",
+  web_incident_review: "Escalate storefront incident",
   supervisor_scan: "Review pending work",
   shopify_scan: "Read recent Shopify orders",
   backend_scan: "Check local case storage",
@@ -131,5 +140,28 @@ export default function RuntimePanel({ snapshot, connected, onCase, onRetry, ret
         <small>{event.parent_agent ? `${names[event.parent_agent]} → ` : ""}{names[event.agent]} · {clock(event.recorded_at)} · {event.task_id.slice(0, 8)}</small>
       </li>)}</ul>
     </section>
+  </div>;
+}
+
+export function WebMonitorPanel({ snapshot, canWrite, acknowledge }: {
+  snapshot?: WebSnapshot; canWrite: boolean; acknowledge: (id: string) => void;
+}) {
+  if (!snapshot) return <p>Waiting for monitoring history…</p>;
+  return <div className="runtime-panel">
+    <h3>Storefront monitoring</h3>
+    <p>{snapshot.configured ? `${snapshot.configured} configured endpoints · checks every two minutes` : "Configure public HTTPS endpoints in the backend to enable monitoring."}</p>
+    <h3>Incidents</h3>
+    {!snapshot.incidents.length && <p>No recorded incidents.</p>}
+    <ul className="runtime-list">{snapshot.incidents.map(incident => <li key={incident.id}>
+      <div className="runtime-row"><strong>{incident.target}</strong><span>{incident.recovered_at ? "Recovered" : "Open"}</span></div>
+      <p>{incident.result.replaceAll("_", " ")} · {clock(incident.opened_at)}</p>
+      {incident.acknowledged_at ? <small>Operator acknowledged</small> : <button className="hud-button"
+        disabled={!canWrite} onClick={() => acknowledge(incident.id)}>Acknowledge incident</button>}
+    </li>)}</ul>
+    <h3>Recent checks</h3>
+    <ul className="runtime-list">{snapshot.checks.map((check, index) => <li key={index}>
+      <div className="runtime-row"><strong>{check.target} · {check.kind}</strong><span>{check.result.replaceAll("_", " ")}</span></div>
+      <small>{check.http_status ?? "No HTTP response"} · {check.latency_ms} ms · {clock(check.checked_at)}</small>
+    </li>)}</ul>
   </div>;
 }

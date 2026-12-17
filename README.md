@@ -193,3 +193,29 @@ Remove-Variable supportKey
 Restart FastAPI before drafting a new case. Only a generalized fulfillment fact
 is sent to the model. Customer names, order IDs, store domains, and addresses
 are excluded. Each case supports one persisted inquiry and, for order status, one draft and decision. The city replays recorded Shopify-to-support, support-to-review, review-to-support, and support-to-Supervisor handoffs. Existing drafts receive reconstructed handoffs at database upgrade time.
+
+## Web Application Agent
+
+The Web Application worker checks deployment-configured public HTTPS endpoints every
+two minutes. Configure up to six targets per tenant, using stable non-sensitive labels
+and one of `home`, `product`, `cart`, `checkout`, `api`, or `link`. For example,
+in the backend PowerShell terminal, replace the example host with a storefront you own:
+
+```powershell
+$env:D2C_WEB_TARGETS = '{"shopify-dev":[{"id":"homepage","kind":"home","url":"https://example.com/"},{"id":"cart","kind":"cart","url":"https://example.com/cart"}]}'
+```
+
+Restart FastAPI. Open the Web Application building to see recorded HTTP status,
+response-header latency, incident history and operator acknowledgement. The Supervisor
+dispatches a backend storage health check when an incident opens, plus a read-only order scan for the configured Shopify development store. A healthy subsequent
+check records recovery. Acknowledgement records human review without performing any
+storefront mutation. With no targets configured the worker is unavailable.
+
+This milestone uses read-only endpoint probes. It detects HTTP errors, redirects,
+unreachable endpoints and response-header latency of two seconds or more. It does not
+execute JavaScript, submit cart or checkout transactions, or crawl pages automatically.
+Only explicitly configured links are checked. Redirects are recorded without following
+them. Deployment configuration is the only source of destinations; DNS results must
+all be public, the connection uses a validated address and TLS verifies the original
+hostname. Response bodies, URLs and credentials are excluded from persisted check history.
+Re-export the Godot city to see the new district.

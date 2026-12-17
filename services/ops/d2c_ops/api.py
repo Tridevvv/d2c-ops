@@ -346,7 +346,9 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
     @app.get("/runtime")
     def runtime_status(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
         runtime = request.app.state.runtime
-        return runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None)
+        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, bool(runtime.web.targets.get(actor.tenant)))
+        snapshot["web"] = runtime.web.snapshot(actor.tenant)
+        return snapshot
 
     @app.post("/runtime/tasks/{task_id}/retry")
     def retry_runtime_task(task_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
@@ -354,7 +356,19 @@ def create_app(directory: Path | None = None, runtime_enabled: bool | None = Non
         if not runtime.enabled:
             raise HTTPException(409, "The agent runtime is disabled.")
         runtime.queue.retry(actor.tenant, task_id)
-        return runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None)
+        snapshot = runtime.queue.snapshot(actor.tenant, runtime.enabled, runtime.shopify is not None, bool(runtime.web.targets.get(actor.tenant)))
+        snapshot["web"] = runtime.web.snapshot(actor.tenant)
+        return snapshot
+
+    @app.get("/web-monitor")
+    def web_monitor(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
+        return request.app.state.runtime.web.snapshot(actor.tenant)
+
+    @app.post("/web-monitor/incidents/{incident_id}/acknowledge")
+    def acknowledge_web_incident(incident_id: str, request: Request, actor: Annotated[Actor, Depends(operator)]):
+        monitor = request.app.state.runtime.web
+        monitor.acknowledge(actor.tenant, incident_id, actor.name)
+        return monitor.snapshot(actor.tenant)
 
     @app.get("/cases")
     def list_cases(request: Request, actor: Annotated[Actor, Depends(current_actor)]):
