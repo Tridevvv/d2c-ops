@@ -91,6 +91,8 @@ an always-on host. The local runtime is intentionally designed for one FastAPI p
 
 ## Godot Agent City
 
+Development guidance and asset import requirements are in the [Agent City skill](.agents/skills/d2c-agent-city/SKILL.md) and [security review](docs/agent-city/gamedev-skills-review.md).
+
 The interactive 3D scene is a Godot 4.8 project in `apps/agent-city`. The Next.js
 dashboard embeds its single-threaded Web export and sends worker states, theme colors,
 camera commands and real handoff animation progress through a same-origin message bridge.
